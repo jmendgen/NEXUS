@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Music: 5 Grateful Dead live shows from the Internet Archive (new picks every day) -->
+<component name="MusicView" extends="Group">
+  <interface>
+    <field id="selected" type="assocarray" alwaysNotify="true"/>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="MusicView.brs"/>
+  <children>
+    <Rectangle translation="[40,44]" width="36" height="4" color="0xB4553CFF"/>
+    <Label id="head" translation="[40,56]" width="600" color="0xE8DFCFFF" text="Music"/>
+    <Label id="sub" translation="[40,104]" width="900" color="0xA39883FF" text="GRATEFUL DEAD  ·  LIVE RECORDINGS  ·  INTERNET ARCHIVE"/>
+    <Group id="cards" translation="[40,140]"/>
+    <Label id="status" translation="[40,380]" width="944" horizAlign="center" wrap="true" color="0xA39883FF" text="Tuning up…"/>
+    <Label id="credit" translation="[40,684]" width="944" color="0x6F6657FF"/>
+  </children>
+</component>

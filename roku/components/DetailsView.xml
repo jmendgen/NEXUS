@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Full-screen title page with metadata, play/resume buttons and an episode list for series -->
+<component name="DetailsView" extends="Group">
+  <interface>
+    <field id="item" type="assocarray" onChange="onItem"/>
+    <field id="play" type="assocarray" alwaysNotify="true"/>
+    <field id="close" type="boolean" alwaysNotify="true"/>
+    <function name="focusIn"/>
+    <function name="refreshProgress"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="DetailsView.brs"/>
+  <children>
+    <Rectangle width="1280" height="720" color="0x1E1B17FF"/>
+    <Poster id="backdrop" translation="[380,0]" width="900" height="506" loadDisplayMode="scaleToZoom" opacity="0.85"/>
+    <Poster translation="[380,0]" width="640" height="506" uri="pkg:/images/det-fade-left.png" loadDisplayMode="scaleToFill"/>
+    <Poster translation="[380,300]" width="900" height="210" uri="pkg:/images/det-fade-bottom.png" loadDisplayMode="scaleToFill"/>
+    <Rectangle translation="[0,506]" width="1280" height="214" color="0x1E1B17FF"/>
+
+    <Poster id="poster" translation="[80,110]" width="200" height="300" loadDisplayMode="scaleToZoom"/>
+    <Rectangle translation="[80,424]" width="60" height="6" color="0xB4553CFF"/>
+    <Rectangle translation="[146,424]" width="30" height="6" color="0xC8A45CFF"/>
+    <Rectangle translation="[182,424]" width="16" height="6" color="0x46637FFF"/>
+
+    <Rectangle translation="[320,100]" width="36" height="4" color="0xC8A45CFF"/>
+    <Label id="kind" translation="[368,90]" width="400" color="0xA39883FF"/>
+    <Label id="title" translation="[320,112]" width="880" height="60" color="0xE8DFCFFF"/>
+    <Label id="meta" translation="[320,176]" width="880" color="0xC8A45CFF"/>
+    <Label id="genres" translation="[320,204]" width="880" color="0xA39883FF"/>
+    <Label id="desc" translation="[320,240]" width="560" wrap="true" maxLines="5" lineSpacing="3" color="0xD5CBB9FF"/>
+    <Label id="credits" translation="[320,388]" width="560" wrap="true" maxLines="3" color="0xA39883FF"/>
+    <Group id="buttons" translation="[320,470]"/>
+    <Group id="buttons2" translation="[320,538]"/>
+    <Label id="hint" translation="[80,672]" width="1120" color="0x6F6657FF"/>
+
+    <Group id="epPanel" translation="[920,100]" visible="false">
+      <Rectangle translation="[0,0]" width="320" height="520" color="0x2A2620E6"/>
+      <Label id="epHead" translation="[20,16]" width="280" color="0xA39883FF" text="EPISODES"/>
+      <LabelList id="eps" translation="[0,52]" itemSize="[320,54]" numRows="8"
+        color="0xE8DFCFFF" focusedColor="0x1E1B17FF" vertFocusAnimationStyle="floatingFocus"
+        focusBitmapUri="pkg:/images/solid.png" focusBitmapBlendColor="0xC8A45CFF"
+        focusFootprintBitmapUri="pkg:/images/solid.png" focusFootprintBlendColor="0x433C33FF"/>
+    </Group>
+  </children>
+</component>

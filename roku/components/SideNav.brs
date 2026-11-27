@@ -1,0 +1,81 @@
+sub init()
+    m.t = Theme()
+    SetFont(m.top.findNode("foot"), 12)
+    m.defs = [
+        { label: "Home", icon: "pkg:/images/icon-home.png", color: m.t.red },
+        { label: "Discover", icon: "pkg:/images/icon-discover.png", color: m.t.blue },
+        { label: "Live", icon: "pkg:/images/icon-live.png", color: m.t.ochre },
+        { label: "Retro TV", icon: "pkg:/images/icon-retro.png", color: "0xD9822BFF" },
+        { label: "Music", icon: "pkg:/images/icon-music.png", color: m.t.red },
+        { label: "Settings", icon: "pkg:/images/icon-settings.png", color: m.t.olive }
+    ]
+    m.rows = []
+    holder = m.top.findNode("items")
+    for i = 0 to m.defs.Count() - 1
+        d = m.defs[i]
+        g = holder.createChild("Group")
+        g.translation = [0, i * 72]
+        bg = g.createChild("Rectangle")
+        bg.width = 255
+        bg.height = 60
+        bar = g.createChild("Rectangle")
+        bar.width = 5
+        bar.height = 60
+        bar.color = d.color
+        ic = g.createChild("Poster")
+        ic.uri = d.icon
+        ic.width = 26
+        ic.height = 26
+        ic.translation = [30, 17]
+        lb = g.createChild("Label")
+        lb.text = UCase(d.label)
+        lb.translation = [76, 0]
+        lb.height = 60
+        lb.width = 170
+        lb.vertAlign = "center"
+        SetFont(lb, 18, true)
+        m.rows.Push({ bg: bg, bar: bar, icon: ic, label: lb, color: d.color })
+    end for
+    m.top.observeField("selectedIndex", "render")
+    render()
+end sub
+
+sub render()
+    sel = m.top.selectedIndex
+    for i = 0 to m.rows.Count() - 1
+        r = m.rows[i]
+        isSel = (i = sel)
+        r.bar.visible = isSel
+        if isSel and m.top.active then
+            r.bg.color = "0x353029FF"
+        else if isSel then
+            r.bg.color = "0x2C2721FF"
+        else
+            r.bg.color = "0x24201B00"
+        end if
+        if isSel then
+            r.icon.blendColor = r.color
+            r.label.color = m.t.text
+        else
+            r.icon.blendColor = m.t.dim
+            r.label.color = m.t.muted
+        end if
+    end for
+end sub
+
+function onKeyEvent(key as String, press as Boolean) as Boolean
+    if not press then return false
+    if key = "up" and m.top.selectedIndex > 0 then
+        m.top.selectedIndex = m.top.selectedIndex - 1
+        return true
+    else if key = "down" and m.top.selectedIndex < m.rows.Count() - 1 then
+        m.top.selectedIndex = m.top.selectedIndex + 1
+        return true
+    else if key = "OK" or key = "right" then
+        m.top.activate = true
+        return true
+    else if key = "up" or key = "down" then
+        return true
+    end if
+    return false
+end function

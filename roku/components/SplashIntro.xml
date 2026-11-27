@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 7-second NEXUS intro: each letter is assembled from horizontal scanlines that stream in from the
+     left and right (data: pkg:/data/intro.json, made by tools/intro_lines.swift), then the orchestral
+     tutti at 4.6 s. Timings are shared with tools/make_intro_sound.py. -->
+<component name="SplashIntro" extends="Group">
+  <interface>
+    <field id="done" type="boolean" alwaysNotify="true"/>
+  </interface>
+  <script type="text/brightscript" uri="SplashIntro.brs"/>
+  <children>
+    <Rectangle width="1280" height="720" color="0x1E1B17FF"/>
+    <Poster uri="pkg:/images/splash-bg.png" width="1280" height="720" loadDisplayMode="scaleToFill"/>
+    <!-- push-in pivot: the outer group sits at the screen centre and is the one that scales,
+         so the zoom always comes from the centre (independent of scaleRotateCenter support) -->
+    <Group id="pivot" translation="[640,355]">
+    <Group id="title" translation="[-640,-355]">
+      <Group id="amb"/>
+      <Group id="segs"/>
+      <Group id="L0" translation="[185,270]" opacity="0"><Poster uri="pkg:/images/letter-N.png" width="190" height="170"/></Group>
+      <Group id="L1" translation="[365,270]" opacity="0"><Poster uri="pkg:/images/letter-E.png" width="190" height="170"/></Group>
+      <Group id="L2" translation="[545,270]" opacity="0"><Poster uri="pkg:/images/letter-X.png" width="190" height="170"/></Group>
+      <Group id="L3" translation="[725,270]" opacity="0"><Poster uri="pkg:/images/letter-U.png" width="190" height="170"/></Group>
+      <Group id="L4" translation="[905,270]" opacity="0"><Poster uri="pkg:/images/letter-S.png" width="190" height="170"/></Group>
+      <Rectangle id="line" translation="[640,447]" width="0" height="2" color="0xDCE8FFFF"/>
+      <Group id="tagG" translation="[0,463]" opacity="0">
+        <Label id="tag" width="1280" horizAlign="center" color="0x9FB4DCFF" text="S T R E A M I N G     N E T W O R K"/>
+      </Group>
+    </Group>
+    </Group>
+    <Rectangle id="flash" width="1280" height="720" color="0xFFFFFFFF" opacity="0"/>
+    <Rectangle id="fade" width="1280" height="720" color="0x1E1B17FF" opacity="0"/>
+
+    <Animation id="anim" duration="7.0" easeFunction="linear" repeat="false">
+      <FloatFieldInterpolator id="o0" fieldToInterp="L0.opacity"/>
+      <FloatFieldInterpolator id="o1" fieldToInterp="L1.opacity"/>
+      <FloatFieldInterpolator id="o2" fieldToInterp="L2.opacity"/>
+      <FloatFieldInterpolator id="o3" fieldToInterp="L3.opacity"/>
+      <FloatFieldInterpolator id="o4" fieldToInterp="L4.opacity"/>
+      <FloatFieldInterpolator id="lineW" fieldToInterp="line.width"/>
+      <Vector2DFieldInterpolator id="lineT" fieldToInterp="line.translation"/>
+      <FloatFieldInterpolator id="tagO" fieldToInterp="tagG.opacity"/>
+      <FloatFieldInterpolator id="flashO" fieldToInterp="flash.opacity"/>
+      <FloatFieldInterpolator id="fadeO" fieldToInterp="fade.opacity"/>
+    </Animation>
+    <SoundEffect id="sfx" uri="pkg:/sounds/intro.wav" volume="90"/>
+    <Timer id="fallback" duration="0.8" repeat="false"/>
+  </children>
+</component>

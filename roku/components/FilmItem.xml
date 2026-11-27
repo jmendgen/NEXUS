@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Filmography tile (Discover > Director): cover, NEXUS badge, streaming-service colour dots, year + title -->
+<component name="FilmItem" extends="Group">
+  <interface>
+    <field id="itemContent" type="node" onChange="onContent"/>
+    <field id="focusPercent" type="float" onChange="onFocus"/>
+    <field id="gridHasFocus" type="boolean" onChange="onFocus"/>
+    <field id="width" type="float"/>
+    <field id="height" type="float"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="FilmItem.brs"/>
+  <children>
+    <Rectangle id="frame" translation="[-4,-4]" width="108" height="158" color="0xC8A45CFF" opacity="0"/>
+    <Rectangle id="ph" width="100" height="150" color="0x353029FF"/>
+    <Rectangle id="phBar" width="100" height="4" color="0x46637FFF"/>
+    <Label id="phText" translation="[8,14]" width="84" height="122" wrap="true" maxLines="5" color="0xA39883FF"/>
+    <Poster id="poster" width="100" height="150" loadDisplayMode="scaleToZoom"/>
+    <Rectangle id="badge" translation="[0,0]" width="52" height="18" color="0xC8A45CFF" visible="false"/>
+    <Label id="badgeText" translation="[0,0]" width="52" height="18" horizAlign="center" vertAlign="center" color="0x1E1B17FF" text="NEXUS" visible="false"/>
+    <Group id="dots" translation="[6,138]"/>
+    <Label id="year" translation="[0,156]" width="100" color="0x6F6657FF"/>
+    <Label id="title" translation="[0,172]" width="100" color="0xA39883FF"/>
+  </children>
+</component>

@@ -1,0 +1,1694 @@
+#!/usr/bin/env python3
+"""
+NEXUS CDN — a local origin/CDN for the NEXUS Roku VOD app.
+
+Zero dependencies: Python 3.9+ standard library only (macOS ships python3).
+
+Features
+  * Serves VOD files, ads and artwork with HTTP Range support (Roku/Video node seeking)
+  * Catalog / metadata JSON API consumed by the NEXUS app
+  * Dynamic ad decisioning: per-request pre-roll and mid-roll ad pods
+    (round-robin / weighted / random rotation, per-title overrides)
+  * Standards endpoints (VAST 3.0 + VMAP 1.0) so Roku RAF or other players can use the same ads
+  * Kick.com livestream resolver + optional HLS relay (proxy) for live channels
+  * Admin web UI at /admin to edit metadata, upload videos/ads/artwork, and configure ads
+
+Run:   python3 server.py            (defaults to 0.0.0.0:8787)
+       python3 server.py --port 9000
+"""
+import argparse
+import collections
+import ipaddress
+import json
+import mimetypes
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import ssl
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from xml.sax.saxutils import escape as xml_escape
+
+import compat
+import fast
+import mkv
+import meter as meter_mod
+import mcp_recs
+import youtube
+import directors
+import trickplay
+import music as music_mod
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+DATA_DIR = os.path.join(ROOT, "data")
+MEDIA_DIR = os.path.join(ROOT, "media")
+ADMIN_DIR = os.path.join(ROOT, "admin")
+DB_PATH = os.path.join(DATA_DIR, "db.json")
+SEED_PATH = os.path.join(DATA_DIR, "seed.json")
+
+UPLOAD_DIRS = {"video": "videos", "ad": "ads", "image": "images", "subtitle": "subtitles"}
+CHUNK = 256 * 1024
+UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+      "(KHTML, like Gecko) Chrome/131.0 Safari/537.36")
+
+mimetypes.add_type("application/vnd.apple.mpegurl", ".m3u8")
+mimetypes.add_type("video/mp2t", ".ts")
+mimetypes.add_type("video/mp4", ".mp4")
+mimetypes.add_type("video/mp4", ".m4v")
+mimetypes.add_type("audio/mp4", ".m4a")
+mimetypes.add_type("image/webp", ".webp")
+mimetypes.add_type("text/plain", ".srt")
+mimetypes.add_type("video/x-matroska", ".mkv")
+mimetypes.add_type("video/webm", ".webm")
+mimetypes.add_type("text/vtt", ".vtt")
+
+
+# --------------------------------------------------------------------------- database
+class DB:
+    """Tiny JSON document store (single file, atomic writes, thread-safe)."""
+
+    def __init__(self, path):
+        self.path = path
+        self.lock = threading.RLock()
+        if not os.path.exists(path):
+            shutil.copyfile(SEED_PATH, path)
+        with open(path, "r", encoding="utf-8") as f:
+            self.data = json.load(f)
+        self.data.setdefault("settings", {})
+        self.data.setdefault("titles", [])
+        self.data.setdefault("ads", [])
+        self.data.setdefault("live", [])
+        self.data.setdefault("youtube", [dict(e) for e in youtube.DEFAULTS])
+        self.data.setdefault("stats", {"impressions": {}, "completes": {}, "plays": {}})
+        self.data.setdefault("fast", fast.default_config())
+        self._rr = 0  # round-robin cursor
+
+    def save(self):
+        with self.lock:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(self.data, f, indent=2, ensure_ascii=False)
+            os.replace(tmp, self.path)
+
+    # helpers
+    def title(self, tid):
+        return next((t for t in self.data["titles"] if t.get("id") == tid), None)
+
+    def live(self, lid):
+        return next((l for l in self.data["live"] if l.get("id") == lid), None)
+
+    def ad(self, aid):
+        return next((a for a in self.data["ads"] if a.get("id") == aid), None)
+
+
+db = None  # set in main()
+tv = None  # fast.FastEngine, set in main()
+music = None  # music.Music, set in main()
+meter = meter_mod.Meter()
+viewers = None  # mcp_recs.Viewers, set in main()
+recs_mcp = None  # mcp_recs.RecsMCP, set in main()
+_media_info_cache = {}
+
+
+def media_info(full):
+    """Resolution / frame rate / codecs / average bitrate of a local video (cached by mtime)."""
+    try:
+        st = os.stat(full)
+    except OSError:
+        return None
+    key = (full, st.st_mtime)
+    if key in _media_info_cache:
+        return _media_info_cache[key]
+    info = None
+    try:
+        low = full.lower()
+        if low.endswith((".mkv", ".webm")):
+            p = mkv.probe(full)
+            v = next((t for t in p["tracks"] if t["type"] == "video"), {})
+            a = next((t for t in p["tracks"] if t["type"] == "audio"), {})
+            fps = round(1e9 / v["defaultDuration"], 2) if v.get("defaultDuration") else None
+            info = {"container": "Matroska", "width": v.get("width"), "height": v.get("height"), "fps": fps,
+                    "video": v.get("codecName"), "audio": a.get("codecName"), "channels": a.get("channels"), "duration": p["duration"]}
+        elif low.endswith((".mp4", ".m4v", ".mov")):
+            import mmap as _mm
+            with open(full, "rb") as fh, _mm.mmap(fh.fileno(), 0, access=_mm.ACCESS_READ) as d:
+                trs = compat.mp4_tracks(d)
+            v = next((t for t in trs if t["kind"] == "vide"), {})
+            a = next((t for t in trs if t["kind"] == "soun"), {})
+            names = {"avc1": "H.264", "avc3": "H.264", "hvc1": "HEVC", "hev1": "HEVC", "mp4a": "AAC", "ac-3": "Dolby Digital (AC3)", "ec-3": "Dolby Digital Plus"}
+            dur = max((smp[2] for smp in v.get("samples", [])), default=0) / 1000 + v.get("frame_dur", 0)
+            info = {"container": "MP4", "width": v.get("width"), "height": v.get("height"),
+                    "fps": round(1 / v["frame_dur"], 2) if v.get("frame_dur") else None,
+                    "video": names.get(v.get("fourcc"), v.get("fourcc")), "audio": names.get(a.get("fourcc"), a.get("fourcc")),
+                    "channels": a.get("channels"), "duration": round(dur, 1)}
+        if info and info.get("duration"):
+            info["avgBitrate"] = int(st.st_size * 8 / info["duration"])
+    except Exception as e:  # noqa: BLE001
+        info = {"error": str(e)}
+    _media_info_cache[key] = info
+    return info
+
+
+def resource_title(res):
+    """Map a metered resource (media path, music:/live: key) to a human title."""
+    if res.startswith(("music:", "live:")):
+        return res.split(":", 1)[1]
+    base = res.replace(".sim.mkv", "")
+    for t in db.data["titles"]:
+        if t.get("video") and os.path.splitext(t["video"])[0] == os.path.splitext(base)[0]:
+            return t["title"]
+        for e in t.get("episodes", []):
+            if e.get("video") and os.path.splitext(e["video"])[0] == os.path.splitext(base)[0]:
+                return f"{t['title']} S{e.get('season', 1)}E{e.get('episode', 1)}"
+    for a in db.data["ads"]:
+        if a.get("file") == res:
+            return "Ad · " + a.get("name", "")
+    if "/ads/sprites/" in res:
+        return "PIP ad sprites"
+    if "/images/" in res:
+        return "Artwork"
+    return os.path.basename(res)
+jobs = compat.CompatJobs(lambda src, out: print(f"[compat] ready: {out}"))
+
+
+def rel_media(full):
+    return "media/" + os.path.relpath(full, MEDIA_DIR).replace(os.sep, "/")
+
+
+def local_media(rel):
+    """Absolute path for a 'media/...' path, or None if it isn't a local media file."""
+    if not rel or re.match(r"^https?://", rel):
+        return None
+    full = os.path.realpath(os.path.join(ROOT, rel))
+    return full if full.startswith(os.path.realpath(MEDIA_DIR) + os.sep) and os.path.isfile(full) else None
+
+
+def compat_check(full, autostart=True):
+    """Inspect a local video; start a simulator-copy conversion if its audio is Dolby-only."""
+    try:
+        info = compat.inspect(full)
+    except Exception as e:  # noqa: BLE001
+        return {"needed": False, "error": str(e)}
+    st = jobs.status(full)
+    if info.get("needed") and autostart and st["state"] in ("none", "error"):
+        jobs.start(full)
+        st = jobs.status(full)
+    out = dict(info, state=st["state"])
+    if st.get("error"):
+        out["error"] = st["error"]
+    if st["state"] == "done":
+        out["copy"] = rel_media(st["out"])
+    return out
+
+
+# --------------------------------------------------------------------------- utils
+def slugify(text):
+    s = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    return s or uuid.uuid4().hex[:8]
+
+
+def abs_url(base, path):
+    """Turn a stored media path ('media/videos/x.mp4' or full URL) into an absolute URL."""
+    if not path:
+        return ""
+    if re.match(r"^https?://", path):
+        return path
+    return base.rstrip("/") + "/" + path.lstrip("/")
+
+
+def stream_format(url):
+    u = url.lower().split("?")[0]
+    if u.endswith(".m3u8"):
+        return "hls"
+    if u.endswith(".mpd"):
+        return "dash"
+    if u.endswith(".mkv"):
+        return "mkv"
+    return "mp4"
+
+
+def public_title(t, base, full=False):
+    """Shape a title for the app (absolute URLs, light list version or full details)."""
+    out = {
+        "id": t["id"],
+        "type": t.get("type", "movie"),
+        "title": t.get("title", ""),
+        "year": t.get("year", ""),
+        "genres": t.get("genres", []),
+        "rating": t.get("rating", ""),
+        "imdb": t.get("imdb", ""),
+        "runtime": t.get("runtime", 0),
+        "poster": abs_url(base, t.get("poster", "")),
+        "backdrop": abs_url(base, t.get("backdrop", "") or t.get("poster", "")),
+        "tags": t.get("tags", []),
+        "description": t.get("description", ""),
+        "popularity": t.get("popularity", 0),
+        "added": t.get("added", 0),
+    }
+    if full:
+        out.update({
+            "subtitles": [tr.get("label") or tr.get("language", "") for tr in t.get("subtitles", []) if tr.get("file") or tr.get("url")],
+            "director": t.get("director", ""),
+            "cast": t.get("cast", []),
+            "language": t.get("language", ""),
+            "resolution": t.get("resolution", ""),
+            "episodes": [
+                dict({k: e.get(k) for k in ("id", "title", "season", "episode", "runtime", "description")},
+                     hasSubtitles=bool([x for x in e.get("subtitles", []) if x.get("file") or x.get("url")]))
+                for e in t.get("episodes", [])
+            ],
+        })
+    return out
+
+
+def resolve_ad_config(title):
+    s = db.data["settings"]
+    cfg = {
+        "enabled": bool(s.get("adsEnabled", True)),
+        "preroll": bool(s.get("prerollEnabled", True)),
+        "midroll": bool(s.get("midrollEnabled", True)),
+        "midrollOffsets": [],
+        "midrollInterval": int(s.get("midrollInterval", 600)),
+        "podSize": int(s.get("podSize", 1)),
+        "prerollPodSize": int(s.get("prerollPodSize", s.get("podSize", 1))),
+    }
+    ov = (title or {}).get("ads") or {}
+    mode = ov.get("mode", "inherit")
+    if mode == "off":
+        cfg["enabled"] = False
+    elif mode == "custom":
+        cfg["preroll"] = bool(ov.get("preroll", cfg["preroll"]))
+        offs = ov.get("midrolls", [])
+        if isinstance(offs, str):
+            offs = [o for o in re.split(r"[,\s]+", offs) if o]
+        cfg["midrollOffsets"] = sorted({parse_time(o) for o in offs if parse_time(o) > 0})
+        cfg["midroll"] = len(cfg["midrollOffsets"]) > 0 or bool(ov.get("midrollInterval"))
+        if ov.get("midrollInterval"):
+            cfg["midrollInterval"] = int(ov["midrollInterval"])
+        if ov.get("podSize"):
+            cfg["podSize"] = int(ov["podSize"])
+            cfg["prerollPodSize"] = int(ov["podSize"])
+    return cfg
+
+
+def parse_time(v):
+    """Accept 90, '90', '1:30', '01:02:03' -> seconds."""
+    try:
+        if isinstance(v, (int, float)):
+            return int(v)
+        parts = [int(p) for p in str(v).strip().split(":")]
+        secs = 0
+        for p in parts:
+            secs = secs * 60 + p
+        return secs
+    except (ValueError, TypeError):
+        return 0
+
+
+def pick_ads(n, exclude=None):
+    """Ad decisioning: choose n ads from the enabled pool according to the rotation strategy."""
+    pool = [a for a in db.data["ads"] if a.get("enabled", True) and (a.get("file") or a.get("url"))]
+    if not pool or n <= 0:
+        return []
+    strategy = db.data["settings"].get("rotation", "round-robin")
+    chosen = []
+    with db.lock:
+        for _ in range(n):
+            candidates = [a for a in pool if a["id"] not in (exclude or set()) and a not in chosen] or pool
+            if strategy == "random":
+                a = random.choice(candidates)
+            elif strategy == "weighted":
+                weights = [max(1, int(c.get("weight", 1))) for c in candidates]
+                a = random.choices(candidates, weights=weights, k=1)[0]
+            else:  # round-robin
+                a = candidates[db._rr % len(candidates)]
+                db._rr += 1
+            chosen.append(a)
+    return chosen
+
+
+# ---------------------------------------------------------------- PIP ad sprites
+SPRITE_TOOL = os.path.join(os.path.dirname(ROOT), "tools", "build", "ad_sprites")
+_sprite_lock = threading.Lock()
+_sprite_busy = set()
+
+
+def sprite_dir(ad_id):
+    return os.path.join(MEDIA_DIR, "ads", "sprites", re.sub(r"[^A-Za-z0-9_-]", "_", ad_id))
+
+
+def sprite_meta(ad_id):
+    p = os.path.join(sprite_dir(ad_id), "sprites.json")
+    if os.path.exists(p):
+        try:
+            with open(p, encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError):
+            return None
+    return None
+
+
+def ensure_sprites(ad, wait=False):
+    """Make the PIP flip-book sheets for an ad (tools/ad_sprites, AVFoundation)."""
+    src = ad.get("file")
+    if not src or re.match(r"^https?://", src) or sprite_meta(ad["id"]):
+        return
+    full = os.path.join(ROOT, src)
+    if not os.path.isfile(full):
+        return
+
+    def run():
+        try:
+            tool_src = os.path.join(os.path.dirname(ROOT), "tools", "ad_sprites.swift")
+            if not os.path.exists(SPRITE_TOOL) or os.path.getmtime(SPRITE_TOOL) < os.path.getmtime(tool_src):
+                os.makedirs(os.path.dirname(SPRITE_TOOL), exist_ok=True)
+                subprocess.run(["swiftc", "-O", tool_src, "-o", SPRITE_TOOL], check=True, capture_output=True, timeout=600)
+            out = sprite_dir(ad["id"])
+            if os.path.isdir(out):
+                shutil.rmtree(out)
+            r = subprocess.run([SPRITE_TOOL, full, out, "10", "640"], capture_output=True, text=True, timeout=600)
+            print(f"[pip] {ad['id']}: {(r.stdout or r.stderr).strip()}")
+        except Exception as e:  # noqa: BLE001
+            print(f"[pip] {ad['id']}: sprite generation failed: {e}")
+        finally:
+            with _sprite_lock:
+                _sprite_busy.discard(ad["id"])
+
+    with _sprite_lock:
+        if ad["id"] in _sprite_busy:
+            return
+        _sprite_busy.add(ad["id"])
+    if wait:
+        run()
+    else:
+        threading.Thread(target=run, daemon=True).start()
+
+
+def ad_payload(a, base):
+    meta = sprite_meta(a["id"])
+    pip = None
+    if meta:
+        rel = "media/" + os.path.relpath(sprite_dir(a["id"]), MEDIA_DIR).replace(os.sep, "/")
+        pip = dict(meta, sheets=[f"{base}/{rel}/{n}" for n in meta["sheets"]])
+    return {
+        "id": a["id"],
+        "name": a.get("name", ""),
+        "url": abs_url(base, a.get("file") or a.get("url")),
+        "duration": float(a.get("duration", 10) or 10),
+        "advertiser": a.get("advertiser", ""),
+        "streamFormat": stream_format(a.get("file") or a.get("url")),
+        "pip": pip,
+    }
+
+
+def build_ad_schedule(title, duration, base):
+    cfg = resolve_ad_config(title)
+    s = db.data["settings"]
+    sched = {"enabled": cfg["enabled"], "preroll": [], "midrolls": [],
+             "format": s.get("adFormat", "break"), "pipSize": int(s.get("pipSize", 25))}
+    if not cfg["enabled"]:
+        return sched
+    used = set()
+    if cfg["preroll"]:
+        sched["preroll"] = [ad_payload(a, base) for a in pick_ads(cfg["prerollPodSize"])]
+        used = {a["id"] for a in sched["preroll"]}
+    if cfg["midroll"]:
+        offsets = list(cfg["midrollOffsets"])
+        if not offsets and cfg["midrollInterval"] > 0 and duration > 0:
+            t = cfg["midrollInterval"]
+            while t < duration - 15:  # never put a break in the last 15 seconds
+                offsets.append(t)
+                t += cfg["midrollInterval"]
+        for off in offsets:
+            if duration and off >= duration:
+                continue
+            pod = [ad_payload(a, base) for a in pick_ads(cfg["podSize"], exclude=used)]
+            if pod:
+                sched["midrolls"].append({"offset": off, "ads": pod})
+    return sched
+
+
+def https_get(url, timeout=8, headers=None):
+    h = {"User-Agent": UA, "Accept": "application/json, text/plain, */*"}
+    h.update(headers or {})
+    req = urllib.request.Request(url, headers=h)
+    ctx = ssl.create_default_context()
+    try:
+        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+    except ssl.SSLError:
+        # macOS python.org builds sometimes lack root certs ("Install Certificates.command")
+        return urllib.request.urlopen(req, timeout=timeout, context=ssl._create_unverified_context())
+    except urllib.error.URLError as e:
+        if isinstance(getattr(e, "reason", None), ssl.SSLError):
+            return urllib.request.urlopen(req, timeout=timeout, context=ssl._create_unverified_context())
+        raise
+
+
+# --------------------------------------------------------------------------- subtitles (SRT / WebVTT)
+_TS = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})|(\d{1,2}):(\d{2})[,.](\d{1,3})")
+
+
+def _ts(text):
+    m = _TS.search(text)
+    if not m:
+        return None
+    if m.group(1) is not None:
+        h, mi, se, ms = m.group(1), m.group(2), m.group(3), m.group(4)
+    else:
+        h, mi, se, ms = "0", m.group(5), m.group(6), m.group(7)
+    return int(h) * 3600 + int(mi) * 60 + int(se) + int(ms.ljust(3, "0")) / 1000.0
+
+
+def decode_subtitle_bytes(raw):
+    """Subtitle files arrive in many encodings; normalise to clean UTF-8 text."""
+    for enc in ("utf-8-sig", "utf-16"):
+        try:
+            text = raw.decode(enc)
+            if enc == "utf-16" and not raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+                raise UnicodeError
+            break
+        except UnicodeError:
+            continue
+    else:
+        text = raw.decode("cp1252", "replace")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def parse_subtitles(text):
+    """Parse SRT (or WebVTT) into [{s, e, t}] cues; styling tags are stripped."""
+    cues = []
+    for block in re.split(r"\n\s*\n", text.strip()):
+        lines = [l for l in block.split("\n") if l.strip()]
+        for i, line in enumerate(lines):
+            if "-->" in line:
+                a, b = line.split("-->", 1)
+                s, e = _ts(a), _ts(b)
+                body = "\n".join(lines[i + 1:])
+                body = re.sub(r"<[^>]+>|\{\\[^}]*\}", "", body).strip()
+                if s is not None and e is not None and body:
+                    cues.append({"s": round(s, 3), "e": round(max(e, s + 0.2), 3), "t": body})
+                break
+    cues.sort(key=lambda c: c["s"])
+    return cues
+
+
+def subtitle_payload(tracks, base):
+    out = []
+    for i, tr in enumerate(tracks or []):
+        f = tr.get("file") or tr.get("url") or ""
+        if not f:
+            continue
+        out.append({
+            "label": tr.get("label") or tr.get("language") or f"Track {i + 1}",
+            "language": tr.get("language", ""),
+            "url": abs_url(base, f),
+            "cuesUrl": f"{base}/api/subtitles?path=" + urllib.parse.quote(f, safe=""),
+        })
+    return out
+
+
+# --------------------------------------------------------------------------- Kick resolver
+_kick_cache = {}
+
+
+def kick_lookup(slug):
+    """Ask kick.com for a channel's live status + HLS playback URL (cached 45s)."""
+    # accept "wappyflanker", "kick.com/wappyflanker" or "https://kick.com/wappyflanker/"
+    slug = re.sub(r"^(https?://)?(www\.)?kick\.com/", "", (slug or "").strip()).strip("/").split("/")[0].split("?")[0]
+    now = time.time()
+    hit = _kick_cache.get(slug)
+    if hit and now - hit[0] < 45:
+        return hit[1]
+    info = {"ok": False, "isLive": False, "playbackUrl": "", "error": ""}
+    try:
+        with https_get(f"https://kick.com/api/v2/channels/{urllib.parse.quote(slug)}") as r:
+            j = json.loads(r.read().decode("utf-8", "replace"))
+        ls = j.get("livestream") or {}
+        info.update({
+            "ok": True,
+            "isLive": bool(ls.get("is_live")),
+            "playbackUrl": j.get("playback_url") or "",
+            "streamTitle": ls.get("session_title", ""),
+            "viewers": ls.get("viewer_count", 0),
+            "category": ((ls.get("categories") or [{}])[0] or {}).get("name", ""),
+            "avatar": ((j.get("user") or {}).get("profile_pic") or ""),
+            "thumbnail": ((ls.get("thumbnail") or {}).get("url") or ""),
+        })
+    except urllib.error.HTTPError as e:
+        info["error"] = f"kick.com HTTP {e.code} (Cloudflare may be blocking server requests)"
+    except Exception as e:  # noqa: BLE001
+        info["error"] = f"kick.com lookup failed: {e}"
+    _kick_cache[slug] = (now, info)
+    return info
+
+
+def live_status(ch, base):
+    """Return the app-facing description of a live channel incl. a playable URL."""
+    out = {
+        "id": ch["id"], "name": ch.get("name", ""), "slug": ch.get("slug", ""),
+        "source": ch.get("source", "kick"), "delivery": ch.get("delivery", "direct"),
+        "description": ch.get("description", ""), "category": ch.get("category", ""),
+        "avatar": abs_url(base, ch.get("avatar", "")), "streamTitle": "", "viewers": 0,
+        "isLive": False, "url": "", "note": "",
+    }
+    upstream = ""
+    if ch.get("source") == "kick" and ch.get("slug"):
+        k = kick_lookup(ch["slug"])
+        if k["ok"]:
+            out.update({"isLive": k["isLive"], "streamTitle": k.get("streamTitle", ""),
+                        "viewers": k.get("viewers", 0), "category": k.get("category") or out["category"]})
+            if k.get("avatar") and ch.get("useKickAvatar", False):
+                out["avatar"] = k["avatar"]
+            upstream = k["playbackUrl"] if k["isLive"] else ""
+            if not k["isLive"]:
+                out["note"] = "Channel is offline on Kick"
+        else:
+            out["note"] = k["error"]
+    elif ch.get("source") == "hls":
+        upstream = ch.get("hlsUrl", "")
+        out["isLive"] = bool(upstream)
+    if not upstream and ch.get("fallbackHlsUrl"):
+        upstream = ch["fallbackHlsUrl"]
+        out["note"] = (out["note"] + " — playing fallback HLS").strip(" —")
+        out["isLive"] = True
+        out["fallback"] = True
+    if upstream:
+        out["upstream"] = upstream
+        out["url"] = (f"{base}/live/{ch['id']}/index.m3u8" if ch.get("delivery") == "proxy" else upstream)
+    return out
+
+
+def retro_guide(hours):
+    """Upcoming Retro TV programmes per channel, for the MCP agent (get_retro_guide / publish_retro_picks)."""
+    now = time.time()
+    out = []
+    for c in tv.channels():
+        progs = [{"title": p["title"], "show": p.get("show", ""), "start": p["start"], "end": p["end"],
+                  "local": time.strftime("%a %H:%M", time.localtime(p["start"])), "minutes": round((p["end"] - p["start"]) / 60)}
+                 for p in tv.programmes_between(c["id"], now, now + hours * 3600) if p["end"] > now]
+        out.append({"channel": c["id"], "number": c.get("number"), "name": c["name"], "programmes": progs})
+    return out
+
+
+def retro_pick(cid, prog):
+    """The agent's pick for a channel if it is this programme (matched by start time)."""
+    p = ((viewers.shared("retroPicks") or {}).get("picks") or {}).get(cid)
+    if p and prog and p["start"] == prog.get("start"):
+        return p
+    return None
+
+
+# --------------------------------------------------------------------------- HTTP handler
+class Handler(BaseHTTPRequestHandler):
+    server_version = "NexusCDN/1.0"
+    protocol_version = "HTTP/1.1"
+
+    # ---- plumbing
+    def log_message(self, fmt, *args):
+        if not self.path.startswith("/media/") or "--verbose" in sys.argv:
+            print("[%s] %s %s" % (time.strftime("%H:%M:%S"), self.address_string(), fmt % args))
+
+    @property
+    def base(self):
+        host = self.headers.get("Host") or f"{self.server.server_address[0]}:{self.server.server_address[1]}"
+        return f"http://{host}"
+
+    def cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD")
+        self.send_header("Access-Control-Allow-Headers", "*")
+        self.send_header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+
+    def send_json(self, obj, status=200):
+        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_response(status)
+        self.cors()
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def send_text(self, text, ctype="text/plain; charset=utf-8", status=200):
+        body = text.encode("utf-8")
+        self.send_response(status)
+        self.cors()
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def error(self, status, msg):
+        self.send_json({"error": msg}, status)
+
+    def read_json(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        raw = self.rfile.read(n) if n else b"{}"
+        try:
+            return json.loads(raw.decode("utf-8") or "{}")
+        except json.JSONDecodeError:
+            return None
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # ---- routing
+    def route(self):
+        u = urllib.parse.urlparse(self.path)
+        return u.path.rstrip("/") or "/", urllib.parse.parse_qs(u.query)
+
+    def do_HEAD(self):
+        self.do_GET()
+
+    def do_GET(self):
+        path, q = self.route()
+        try:
+            if path == "/":
+                return self.redirect("/admin")
+            if path in ("/admin", "/admin/index.html"):
+                return self.serve_file(os.path.join(ADMIN_DIR, "index.html"))
+            if path.startswith("/media/"):
+                return self.serve_media(path[len("/media/"):])
+            if path == "/api/health":
+                return self.send_json({"ok": True, "name": "NEXUS CDN", "time": int(time.time())})
+            if path == "/api/home":
+                return self.api_home(q)
+            if path == "/mcp":
+                return self.send_json({"error": "This MCP endpoint uses POST (Streamable HTTP, JSON responses)."}, 405)
+            if path == "/api/admin/agents":
+                return self.api_agents()
+            if path == "/api/catalog":
+                return self.api_catalog(q)
+            if path == "/api/viewer/state":
+                return self.api_viewer_state(q)
+            m = re.match(r"^/api/titles/([^/]+)$", path)
+            if m:
+                t = db.title(m.group(1))
+                if t and not mcp_recs.allowed_for(t, self.viewer_q(q)[1]):
+                    return self.error(403, "Blocked by parental controls")
+                return self.send_json(public_title(t, self.base, full=True)) if t else self.error(404, "not found")
+            m = re.match(r"^/api/playback/([^/]+)$", path)
+            if m:
+                return self.api_playback(m.group(1), q)
+            if path == "/api/stats/client":
+                me = self.client_address[0]
+                streams = [dict(x, title=resource_title(x["resource"])) for x in meter.active(me, idle=60) if x["kind"] != "image"]
+                return self.send_json({"client": me, "now": int(time.time()), "streams": streams})
+            if path == "/api/admin/live-stats":
+                snap = meter.snapshot()
+                act = [dict(x, title=resource_title(x["resource"])) for x in meter.active() if x["kind"] != "image"]
+                per_title = collections.Counter()
+                for res, b in snap.pop("topResources"):
+                    if "/images/" not in res:                  # artwork isn't streaming traffic
+                        per_title[resource_title(res)] += b
+                snap.update({"active": act, "clients": len({a["client"] for a in act}),
+                             "perTitle": per_title.most_common(10)})
+                return self.send_json(snap)
+            if path == "/api/music":
+                return self.send_json(music.shows(self.base))
+            if path == "/api/music/spectrum":
+                u = (q.get("u") or [""])[0]
+                if not music.allowed(u):
+                    return self.error(404, "unknown track")
+                return self.send_json(music.spectrum(u))
+            if path == "/api/music/stream" or path.startswith("/api/music/stream/"):   # file name in the path = format hint
+                return self.music_stream((q.get("u") or [""])[0])
+            if path == "/api/fast":
+                return self.api_fast_channels()
+            if path == "/api/fast/epg":
+                return self.api_fast_epg(q)
+            m = re.match(r"^/api/fast/tune/([^/]+)$", path)
+            if m:
+                return self.api_fast_tune(m.group(1), q)
+            if path == "/api/admin/fast":
+                return self.send_json({"channels": db.data["fast"]["channels"],
+                                       "status": {c["id"]: tv.status(c["id"]) for c in db.data["fast"]["channels"]}})
+            if path == "/api/youtube":
+                return self.send_json({"items": youtube.public(db.data["youtube"], self.base, https_get)})
+            if path == "/api/admin/youtube":
+                return self.send_json({"items": db.data["youtube"]})
+            if path == "/api/directors":
+                return self.send_json({"directors": directors.catalog_directors(db.data["titles"])})
+            if path == "/api/directors/filmography":
+                name = (q.get("name") or [""])[0].strip()
+                if name not in [d["name"] for d in directors.catalog_directors(db.data["titles"])]:
+                    return self.error(404, "not a catalogue director")
+                return self.send_json(directors.public(directors.get(name, https_get), db.data["titles"], self.base))
+            m = re.match(r"^/dir/poster/(Q\d{1,12})\.img$", path)
+            if m:
+                try:
+                    data, ctype = directors.poster(m.group(1), https_get)
+                except directors.RateLimited:
+                    data, ctype = None, None
+                except Exception as e:  # noqa: BLE001
+                    print(f"  [directors] cover {m.group(1)} failed: {e!r}", flush=True)
+                    data, ctype = None, None
+                if not data:
+                    return self.error(404, "no poster")
+                self.send_response(200)
+                self.cors()
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=86400")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
+            m = re.match(r"^/trick/([A-Za-z0-9_.-]+)/(\d{1,5})\.jpg$", path)
+            if m:
+                fp = trickplay.frame_path(m.group(1), m.group(2))
+                if not fp:
+                    return self.error(404, "no frame")
+                with open(fp, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.cors()
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=86400")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
+            m = re.match(r"^/yt/thumb/([A-Za-z0-9_-]{11})\.jpg$", path)
+            if m:
+                data = youtube.thumbnail(m.group(1), https_get)
+                if not data:
+                    return self.error(404, "no thumbnail")
+                self.send_response(200)
+                self.cors()
+                self.send_header("Content-Type", "image/jpeg")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=600")
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(data)
+                return
+            if path == "/api/live":
+                return self.send_json({"channels": [live_status(c, self.base) for c in db.data["live"]]})
+            m = re.match(r"^/api/live/([^/]+)$", path)
+            if m:
+                ch = db.live(m.group(1))
+                return self.send_json(live_status(ch, self.base)) if ch else self.error(404, "not found")
+            m = re.match(r"^/live/([^/]+)/index\.m3u8$", path)
+            if m:
+                return self.live_proxy_entry(m.group(1))
+            if path == "/hlsproxy":
+                return self.hls_proxy((q.get("u") or [""])[0])
+            m = re.match(r"^/vast/([^/]+)\.xml$", path)
+            if m:
+                return self.vast(m.group(1))
+            m = re.match(r"^/vmap/([^/]+)\.xml$", path)
+            if m:
+                return self.vmap(m.group(1))
+            if path == "/api/subtitles":
+                return self.api_subtitles((q.get("path") or [""])[0])
+            if path == "/api/genres":
+                return self.send_json({"genres": self.genres()})
+            # ---- admin reads
+            if path == "/api/admin/db":
+                return self.send_json(db.data)
+            if path == "/api/admin/files":
+                return self.api_files()
+            if path == "/api/admin/compat":
+                full = local_media((q.get("path") or [""])[0])
+                if not full:
+                    return self.error(404, "file not found")
+                return self.send_json(compat_check(full, autostart=False))
+            if path == "/api/admin/probe":
+                return self.api_probe((q.get("path") or [""])[0])
+            return self.error(404, "no route")
+        except BrokenPipeError:
+            pass
+        except ConnectionResetError:
+            pass
+
+    def do_POST(self):
+        path, q = self.route()
+        if path == "/mcp":
+            return self.api_mcp()
+        if path == "/api/watch":
+            return self.api_watch()
+        if path == "/api/youtube/launch":
+            return self.api_youtube_launch()
+        if path in ("/api/viewer/list", "/api/viewer/rate", "/api/viewer/parental", "/api/viewer/pin"):
+            return self.api_viewer_write(path.rsplit("/", 1)[1])
+        if path == "/api/admin/viewers/reset-parental":
+            vid = (q.get("viewer") or [""])[0]
+            if viewers.get(vid) is None:
+                return self.error(404, "unknown viewer")
+            viewers.reset_parental(vid)
+            return self.send_json({"ok": True})
+        if path == "/api/admin/agents/clear":
+            vid = (q.get("viewer") or [""])[0]
+            if viewers.get(vid) is None:
+                return self.error(404, "unknown viewer")
+            viewers.set_recs(vid, None)
+            return self.send_json({"ok": True})
+        if path == "/api/admin/compat":
+            full = local_media((q.get("path") or [""])[0])
+            if not full:
+                return self.error(404, "file not found")
+            if (q.get("force") or ["0"])[0] == "1":
+                jobs.start(full)
+            return self.send_json(compat_check(full))
+        if path == "/api/admin/compat/scan":
+            report = []
+            for t in db.data["titles"]:
+                srcs = [(t["title"], t.get("video"))] + [(f"{t['title']} S{e.get('season', 1)}E{e.get('episode', 1)}", e.get("video"))
+                                                         for e in t.get("episodes", [])]
+                for label, rel in srcs:
+                    full = local_media(rel)
+                    if full:
+                        c = compat_check(full)
+                        if c.get("needed") or c.get("state") not in ("none",):
+                            report.append({"title": label, "path": rel, "state": c.get("state"), "needed": c.get("needed"),
+                                           "audio": c.get("audio"), "error": c.get("error", "")})
+            return self.send_json({"items": report})
+        if path == "/api/admin/music/refresh":
+            threading.Thread(target=music.build, kwargs={"force": True}, daemon=True).start()
+            return self.send_json({"ok": True})
+        if path == "/api/admin/fast/refresh":
+            cid = (q.get("id") or [""])[0] or None
+            tv.refresh(cid)
+            return self.send_json({"ok": True, "refreshing": cid or "all"})
+        if path == "/api/track":
+            return self.api_track()
+        if path == "/api/admin/mirror":
+            return self.api_mirror()
+        return self.admin_write("POST", path, q)
+
+    def do_PUT(self):
+        path, q = self.route()
+        if path == "/api/admin/upload":
+            return self.api_upload(q)
+        return self.admin_write("PUT", path, q)
+
+    def do_DELETE(self):
+        path, q = self.route()
+        if path == "/mcp":                       # session termination: sessions are stateless here
+            return self.send_json({"ok": True})
+        return self.admin_write("DELETE", path, q)
+
+    def redirect(self, loc, status=302):
+        self.send_response(status)
+        self.cors()
+        self.send_header("Location", loc)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    # ---- static files with Range support
+    def serve_media(self, rel):
+        rel = urllib.parse.unquote(rel)
+        full = os.path.realpath(os.path.join(MEDIA_DIR, rel))
+        if not full.startswith(os.path.realpath(MEDIA_DIR) + os.sep):
+            return self.error(403, "forbidden")
+        return self.serve_file(full, cache=True, resource="media/" + rel)
+
+    def serve_file(self, full, cache=False, resource=None):
+        if not os.path.isfile(full):
+            return self.error(404, "file not found")
+        size = os.path.getsize(full)
+        ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
+        start, end = 0, size - 1
+        rng = self.headers.get("Range")
+        status = 200
+        if rng:
+            m = re.match(r"bytes=(\d*)-(\d*)", rng)
+            if m:
+                if m.group(1):
+                    start = int(m.group(1))
+                    if m.group(2):
+                        end = min(int(m.group(2)), size - 1)
+                elif m.group(2):  # suffix range: last N bytes
+                    start = max(0, size - int(m.group(2)))
+                if start >= size:
+                    self.send_response(416)
+                    self.cors()
+                    self.send_header("Content-Range", f"bytes */{size}")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                status = 206
+        length = end - start + 1
+        self.send_response(status)
+        self.cors()
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "public, max-age=3600" if cache else "no-store")
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.end_headers()
+        if self.command == "HEAD":
+            return
+        with open(full, "rb") as f:
+            f.seek(start)
+            remaining = length
+            while remaining > 0:
+                buf = f.read(min(CHUNK, remaining))
+                if not buf:
+                    break
+                self.wfile.write(buf)
+                remaining -= len(buf)
+                if resource:
+                    kind = "ad" if "/ads/" in resource else "image" if "/images/" in resource else "video"
+                    meter.add(self.client_address[0], resource, kind, len(buf))
+
+    # ---- public API
+    def all_public(self):
+        return [public_title(t, self.base) for t in db.data["titles"] if t.get("published", True)]
+
+    def genres(self):
+        g = set()
+        for t in db.data["titles"]:
+            g.update(t.get("genres", []))
+        base = db.data["settings"].get("genres") or []
+        return sorted(set(base) | g)
+
+    def viewer_q(self, q):
+        """(viewer id, parental settings) from ?viewer= — parental is None when no limit applies."""
+        vid = ((q or {}).get("viewer") or [""])[0][:64]
+        v = viewers.get(vid) if vid else None
+        return vid, (v or {}).get("parental")
+
+    def api_home(self, q=None):
+        vid, parental = self.viewer_q(q)
+        items = [t for t in self.all_public() if mcp_recs.allowed_for(t, parental)]
+        by_pop = sorted(items, key=lambda t: -float(t.get("popularity") or 0))
+        rows = [
+            {"id": "popular", "title": "Popular", "items": [t for t in by_pop if t["type"] != "live"][:20]},
+            {"id": "movies", "title": "Movies", "items": [t for t in by_pop if t["type"] == "movie"][:20]},
+            {"id": "series", "title": "Popular Series", "items": [t for t in by_pop if t["type"] == "series"][:20]},
+            {"id": "featured", "title": "Featured Movies",
+             "items": [t for t in by_pop if t["type"] == "movie" and "featured" in t["tags"]][:20]},
+            {"id": "new", "title": "New Arrivals",
+             "items": sorted([t for t in items if "new" in t["tags"]], key=lambda t: -int(t.get("added") or 0))[:20]},
+        ]
+        hero = next((t for t in by_pop if "featured" in t["tags"]), by_pop[0] if by_pop else None)
+        kicker = "FEATURED"
+        vid = ((q or {}).get("viewer") or [""])[0]
+        by_id = {t["id"]: t for t in items}
+        ann = viewers.shared("announcement") or {}
+        news = [dict(by_id[r["id"]], reason=r["reason"]) for r in ann.get("items", [])
+                if r["id"] in by_id] if ann.get("expires", 0) > time.time() else []
+        if news:
+            rows.insert(0, {"id": "announcement", "title": ann.get("headline") or "New on NEXUS", "items": news,
+                            "agent": True, "published": ann.get("published", 0)})
+            hero, kicker = news[0], "JUST ADDED"
+        if vid:
+            viewers.touch(vid, ((q or {}).get("name") or [""])[0])
+            v = viewers.get(vid) or {}
+            recs = v.get("recs") or {}
+            picks = [dict(by_id[r["id"]], reason=r["reason"]) for r in recs.get("items", []) if r["id"] in by_id]
+            mine = [by_id[i] for i in v.get("myList", []) if i in by_id]
+            if mine:
+                rows.insert(0, {"id": "mylist", "title": "My List", "items": mine})
+            if picks:
+                rows.insert(0, {"id": "recommended", "title": recs.get("headline") or "Recommended for you",
+                                "items": picks, "agent": True, "published": recs.get("published", 0)})
+                hero, kicker = picks[0], "PICKED FOR YOU"
+        self.send_json({"hero": hero, "heroKicker": kicker, "rows": [r for r in rows if r["items"]],
+                        "limit": (parental or {}).get("maxRating") or "",
+                        "ids": [t["id"] for t in items]})   # lets the app drop stale continue-watching entries
+
+    # ---- MCP (agentic recommendations)
+    def api_mcp(self):
+        origin = self.headers.get("Origin", "")
+        if origin and urllib.parse.urlparse(origin).hostname not in ("localhost", "127.0.0.1", "::1"):
+            return self.send_json({"jsonrpc": "2.0", "id": None,
+                                   "error": {"code": -32000, "message": "origin not allowed"}}, 403)   # DNS-rebinding guard
+        msg = self.read_json()
+        if msg is None:
+            return self.send_json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}, 400)
+        resp, sid = recs_mcp.handle(msg, self.headers.get("Mcp-Session-Id", ""))
+        if resp is None:                              # notifications / responses only
+            self.send_response(202)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        body = json.dumps(resp, ensure_ascii=False).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        if sid:
+            self.send_header("Mcp-Session-Id", sid)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def api_viewer_state(self, q):
+        vid = (q.get("viewer") or [""])[0][:64]
+        v = viewers.get(vid) or {}
+        return self.send_json({"viewer": vid, "myList": v.get("myList", []),
+                               "ratings": {k: r["value"] for k, r in (v.get("ratings") or {}).items()},
+                               "parental": viewers.parental(vid) if vid else {"maxRating": "", "hasPin": False, "lockedFor": 0},
+                               "ratingLevels": mcp_recs.RATING_LEVELS})
+
+    def api_viewer_write(self, action):
+        raw = self.read_json() or {}
+        canon = {"newpin": "newPin", "maxrating": "maxRating"}    # BrightScript may lowercase AA keys
+        b = {canon.get(str(k).lower(), str(k).lower()): v for k, v in raw.items()} if isinstance(raw, dict) else {}
+        vid = str(b.get("viewer") or "")[:64]
+        if not vid:
+            return self.error(400, "viewer is required")
+        if action in ("list", "rate"):
+            tid = str(b.get("id") or "")
+            if not db.title(tid):
+                return self.error(404, "unknown title")
+            if action == "list":
+                return self.send_json({"ok": True, "myList": viewers.toggle_list(vid, tid, bool(b.get("add")))})
+            val = int(b.get("value") or 0)
+            return self.send_json({"ok": True, "ratings": viewers.rate(vid, tid, val if val in (1, -1) else 0)})
+        pin = str(b.get("pin") or "")
+        ok, msg = viewers.check_pin(vid, pin)
+        if not ok:
+            return self.send_json({"ok": False, "error": msg}, 403)
+        if action == "pin":                                   # just verify (e.g. before showing settings)
+            return self.send_json({"ok": True})
+        new_pin, limit = b.get("newPin"), b.get("maxRating")
+        if new_pin is not None and not re.fullmatch(r"\d{4}", str(new_pin)):
+            return self.error(400, "PIN must be 4 digits")
+        if limit is not None and limit != "" and limit not in mcp_recs.RATING_LEVELS:
+            return self.error(400, "unknown rating")
+        if limit and new_pin is None and not viewers.parental(vid)["hasPin"]:
+            return self.error(400, "set a PIN before choosing a rating limit")
+        viewers.set_parental(vid, max_rating=limit, new_pin=str(new_pin) if new_pin is not None else None)
+        return self.send_json({"ok": True, "parental": viewers.parental(vid)})
+
+    def api_watch(self):
+        b = self.read_json() or {}
+        vid, tid = str(b.get("viewer") or "")[:64], str(b.get("titleId") or "")
+        t = db.title(tid)
+        if not vid or not t:
+            return self.error(400, "viewer and a known titleId are required")
+        viewers.watch(vid, str(b.get("name") or "")[:40], tid, str(b.get("episodeId") or ""),
+                      float(b.get("position") or 0), float(b.get("duration") or 0), bool(b.get("finished")),
+                      len(t.get("episodes", []) or []))
+        self.send_json({"ok": True})
+
+    def api_agents(self):
+        titles = {t["id"]: t.get("title", t["id"]) for t in db.data["titles"]}
+        out = []
+        for vid, v in viewers.all().items():
+            recs = v.get("recs") or {}
+            out.append({"viewer": vid, "name": v.get("name", vid), "lastSeen": v.get("lastSeen", 0),
+                        "myList": [titles.get(i, i) for i in v.get("myList", [])],
+                        "likes": [titles.get(k, k) for k, r in (v.get("ratings") or {}).items() if r["value"] > 0],
+                        "dislikes": [titles.get(k, k) for k, r in (v.get("ratings") or {}).items() if r["value"] < 0],
+                        "parental": viewers.parental(vid),
+                        "history": sorted([{"id": k, "title": titles.get(k, k), "progress": h.get("progress", 0), "last": h.get("last", 0)}
+                                           for k, h in v.get("history", {}).items()], key=lambda x: -x["last"]),
+                        "recs": dict(recs, items=[dict(i, title=titles.get(i["id"], i["id"])) for i in recs.get("items", [])]) if recs else None})
+        out.sort(key=lambda x: -x["lastSeen"])
+        with recs_mcp.lock:
+            log = list(reversed(recs_mcp.log[-60:]))
+            clients = list(recs_mcp.clients.values())[-10:]
+        self.send_json({"endpoint": self.base + "/mcp", "bridge": os.path.join(ROOT, "mcp_stdio.py"), "viewers": out, "log": log, "clients": clients,
+                        "announcement": viewers.shared("announcement"), "retroPicks": viewers.shared("retroPicks")})   # lets the app drop stale continue-watching entries
+
+    def api_catalog(self, q):
+        typ = (q.get("type") or ["all"])[0].lower()
+        sort = (q.get("filter") or q.get("sort") or ["popular"])[0].lower()
+        genre = (q.get("genre") or ["all"])[0]
+        _, parental = self.viewer_q(q)
+        items = [t for t in self.all_public() if mcp_recs.allowed_for(t, parental)]
+        if typ in ("movie", "series"):
+            items = [t for t in items if t["type"] == typ]
+        if genre and genre.lower() != "all":
+            items = [t for t in items if genre.lower() in [g.lower() for g in t["genres"]]]
+        if sort == "new":
+            items = sorted(items, key=lambda t: (-("new" in t["tags"]), -int(t.get("added") or 0)))
+        elif sort == "featured":
+            items = [t for t in items if "featured" in t["tags"]]
+            items.sort(key=lambda t: -float(t.get("popularity") or 0))
+        else:
+            items.sort(key=lambda t: -float(t.get("popularity") or 0))
+        self.send_json({"type": typ, "filter": sort, "genre": genre, "count": len(items), "items": items})
+
+    def api_playback(self, tid, q):
+        t = db.title(tid)
+        if not t:
+            return self.error(404, "not found")
+        if not mcp_recs.allowed_for(t, self.viewer_q(q)[1]):
+            return self.error(403, "This title is above this TV's parental rating limit")
+        ep_id = (q.get("episode") or [""])[0]
+        src, duration, label = t.get("video", ""), int(t.get("runtime", 0)) * 60, t.get("title", "")
+        subs = t.get("subtitles", [])
+        if t.get("type") == "series":
+            eps = t.get("episodes", [])
+            ep = next((e for e in eps if e.get("id") == ep_id), eps[0] if eps else None)
+            if not ep:
+                return self.error(404, "series has no episodes")
+            src, ep_id = ep.get("video", ""), ep.get("id")
+            subs = ep.get("subtitles", [])
+            duration = int(ep.get("durationSeconds") or int(ep.get("runtime", 0)) * 60)
+            label = f"{t.get('title')} · S{ep.get('season', 1)}E{ep.get('episode', 1)} {ep.get('title', '')}"
+        if t.get("durationSeconds") and t.get("type") != "series":
+            duration = int(t["durationSeconds"])
+        if not src:
+            return self.error(404, "title has no video source")
+        src_orig = src
+        compat_used = False
+        if (q.get("compat") or ["0"])[0] == "1":
+            full = local_media(src)
+            if full and os.path.exists(compat.CompatJobs.out_path_for(full)):
+                src = rel_media(compat.CompatJobs.out_path_for(full))
+                compat_used = True
+        url = abs_url(self.base, src)
+        tkey = trickplay.key_for(tid, ep_id if t.get("type") == "series" else "")
+        trickplay.ensure(tkey, local_media(src_orig))
+        ti = trickplay.info(tkey)
+        trick = {"base": f"{self.base}/trick/{tkey}/", "interval": ti["interval"], "count": ti["count"]} if ti else None
+        nxt = None
+        if t.get("type") == "series":
+            eps = sorted(t.get("episodes", []), key=lambda e: (int(e.get("season") or 1), int(e.get("episode") or 1)))
+            i = next((k for k, e in enumerate(eps) if e.get("id") == ep_id), -1)
+            if 0 <= i < len(eps) - 1:
+                ne = eps[i + 1]
+                nk = trickplay.key_for(tid, ne["id"])
+                trickplay.ensure(nk, local_media(ne.get("video", "")))
+                ni = trickplay.info(nk)
+                nxt = {"episodeId": ne["id"], "season": ne.get("season", 1), "episode": ne.get("episode", 1),
+                       "title": ne.get("title", ""),
+                       "label": f"S{ne.get('season', 1)}E{ne.get('episode', 1)} · {ne.get('title', '')}",
+                       "thumb": (f"{self.base}/trick/{nk}/{min(ni['count'] - 1, 12):05d}.jpg" if ni
+                                 else abs_url(self.base, t.get("backdrop") or t.get("poster") or ""))}
+        with db.lock:
+            db.data["stats"]["plays"][tid] = db.data["stats"]["plays"].get(tid, 0) + 1
+        self.send_json({
+            "id": tid, "episodeId": ep_id, "title": label, "url": url,
+            "streamFormat": stream_format(url), "duration": duration,
+            "ads": build_ad_schedule(t, duration, self.base),
+            "vmap": f"{self.base}/vmap/{tid}.xml",
+            "subtitles": subtitle_payload(subs, self.base),
+            "compatAudio": compat_used,
+            "trick": trick, "next": nxt,
+            "media": media_info(local_media(src)) if local_media(src) else None,
+        })
+
+    # ---- Music: range-forwarding audio relay (only for tracks of the listed shows)
+    def music_stream(self, url):
+        if not music.allowed(url):
+            return self.error(404, "unknown track")
+        hdrs = {"User-Agent": music_mod.UA, "Accept": "*/*"}
+        if self.headers.get("Range"):
+            hdrs["Range"] = self.headers["Range"]
+        try:
+            r = https_get(url, timeout=30, headers=hdrs)
+        except urllib.error.HTTPError as e:
+            return self.error(e.code, "upstream error")
+        except Exception as e:  # noqa: BLE001
+            return self.error(502, f"upstream failed: {e}")
+        with r:
+            self.send_response(r.status)
+            self.cors()
+            self.send_header("Content-Type", r.headers.get("Content-Type", "audio/mpeg"))
+            for h in ("Content-Length", "Content-Range", "Accept-Ranges"):
+                if r.headers.get(h):
+                    self.send_header(h, r.headers[h])
+            if not r.headers.get("Accept-Ranges"):
+                self.send_header("Accept-Ranges", "bytes")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            res = "music:" + urllib.parse.unquote(url.rsplit("/", 1)[-1])
+            try:
+                while True:
+                    buf = r.read(CHUNK)
+                    if not buf:
+                        break
+                    self.wfile.write(buf)
+                    meter.add(self.client_address[0], res, "audio", len(buf))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
+    # ---- Retro TV (FAST)
+    @staticmethod
+    def _prog(p, now=None):
+        if not p:
+            return None
+        out = {k: p[k] for k in ("title", "show", "start", "end", "duration")}
+        if now:
+            out["progress"] = round(max(0.0, min(1.0, (now - p["start"]) / max(1, p["end"] - p["start"]))), 3)
+        return out
+
+    def api_youtube_launch(self):
+        body = self.read_json() or {}
+        entry = next((e for e in db.data["youtube"] if e.get("id") == body.get("id")), None)
+        vid = youtube.video_id((entry or {}).get("url", ""))
+        if not vid:
+            return self.error(404, "unknown YouTube stream")
+        ip = self.client_address[0]
+        try:                                            # the Roku reports its own LAN address
+            cand = ipaddress.ip_address(str(body.get("ip") or ""))
+            if cand.version == 4 and cand.is_private and not cand.is_loopback:
+                ip = str(cand)
+        except ValueError:
+            pass
+        res = youtube.launch(ip, vid)
+        print(f"[youtube] launch {vid} on {ip}: {'ok' if res['ok'] else res.get('error')}")
+        return self.send_json(dict(res, roku=ip, videoId=vid), 200 if res["ok"] else 502)
+
+    def api_fast_channels(self):
+        now = time.time()
+        out = []
+        for c in tv.channels():
+            cur, nxt = tv.now_next(c["id"], now)
+            out.append({"id": c["id"], "number": c.get("number"), "name": c["name"], "color": c.get("color", "0x46637FFF"),
+                        "now": self._prog(cur, now), "next": self._prog(nxt), "status": tv.status(c["id"]),
+                        "pick": self._pick(c["id"])})
+        self.send_json({"now": int(now), "channels": out})
+
+    @staticmethod
+    def _pick(cid):
+        p = ((viewers.shared("retroPicks") or {}).get("picks") or {}).get(cid)
+        if not p or p["end"] <= time.time():
+            return None
+        return {"title": p["title"], "start": p["start"], "end": p["end"], "reason": p["reason"],
+                "at": time.strftime("%H:%M", time.localtime(p["start"]))}
+
+    def api_fast_epg(self, q):
+        now = time.time()
+        start = int(float((q.get("start") or [now])[0]))
+        start -= start % 1800                                    # align to the half hour
+        hours = min(12.0, float((q.get("hours") or ["3"])[0]))
+        end = start + int(hours * 3600)
+        chans = []
+        for c in tv.channels():
+            progs = []
+            for p in tv.programmes_between(c["id"], start, end):
+                d = self._prog(p)
+                pk = retro_pick(c["id"], p)
+                if pk:
+                    d["pick"] = pk["reason"]
+                progs.append(d)
+            chans.append({"id": c["id"], "number": c.get("number"), "name": c["name"], "color": c.get("color"),
+                          "programs": progs, "status": tv.status(c["id"])})
+        self.send_json({"now": int(now), "start": start, "end": end, "channels": chans})
+
+    def api_fast_tune(self, cid, q):
+        ch = tv.channel(cid)
+        if not ch:
+            return self.error(404, "no such channel")
+        now = time.time()
+        cur, nxt = tv.now_next(cid, now)
+        if not cur:
+            st = tv.status(cid)
+            msg = "This channel's line-up is still being built — try again in a minute." if st["building"] or not st["programs"] \
+                else "Nothing scheduled right now."
+            return self.error(503, msg)
+        s = db.data["settings"]
+        brk = (q.get("break") or ["0"])[0] == "1"
+        ads = []
+        if s.get("adsEnabled", True):
+            if brk and s.get("midrollEnabled", True):
+                ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("podSize", 1)))]
+            elif not brk and s.get("prerollEnabled", True):
+                ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("prerollPodSize", 1)))]
+        with db.lock:
+            key = "fast:" + cid
+            db.data["stats"]["plays"][key] = db.data["stats"]["plays"].get(key, 0) + 1
+        self.send_json({
+            "channel": {"id": cid, "number": ch.get("number"), "name": ch["name"], "color": ch.get("color")},
+            "program": dict(self._prog(cur, now), url=cur["url"], streamFormat="mp4", item=cur["item"], license=cur["license"]),
+            "offset": round(now - cur["start"], 1), "next": self._prog(nxt), "ads": ads, "now": int(now),
+        })
+
+    def api_subtitles(self, rel):
+        """Parsed cues for an SRT/VTT file under media/ (or a remote URL)."""
+        try:
+            if re.match(r"^https?://", rel):
+                with https_get(rel, timeout=10, headers={"Accept": "*/*"}) as r:
+                    raw = r.read()
+            else:
+                full = os.path.realpath(os.path.join(ROOT, rel))
+                if not full.startswith(os.path.realpath(MEDIA_DIR) + os.sep) or not os.path.isfile(full):
+                    return self.error(404, "subtitle file not found")
+                with open(full, "rb") as f:
+                    raw = f.read()
+        except Exception as e:  # noqa: BLE001
+            return self.error(502, f"could not load subtitles: {e}")
+        cues = parse_subtitles(decode_subtitle_bytes(raw))
+        self.send_json({"count": len(cues), "cues": cues})
+
+    def api_track(self):
+        body = self.read_json() or {}
+        ev, aid = body.get("event"), body.get("adId")
+        if ev in ("impression", "complete") and aid:
+            key = "impressions" if ev == "impression" else "completes"
+            with db.lock:
+                db.data["stats"][key][aid] = db.data["stats"][key].get(aid, 0) + 1
+            if ev == "impression":
+                meter.impression()
+        self.send_json({"ok": True})
+
+    # ---- VAST / VMAP (interoperability, e.g. for Roku RAF on real devices)
+    def vast(self, aid):
+        a = db.ad(aid)
+        if not a:
+            return self.send_text('<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"/>', "application/xml")
+        p = ad_payload(a, self.base)
+        d = int(p["duration"])
+        dur = f"{d // 3600:02d}:{(d % 3600) // 60:02d}:{d % 60:02d}"
+        x = f"""<?xml version="1.0" encoding="UTF-8"?>
+<VAST version="3.0"><Ad id="{xml_escape(a['id'])}"><InLine>
+<AdSystem>NEXUS CDN</AdSystem><AdTitle>{xml_escape(a.get('name', ''))}</AdTitle>
+<Impression><![CDATA[{self.base}/api/track?event=impression&adId={a['id']}]]></Impression>
+<Creatives><Creative><Linear><Duration>{dur}</Duration>
+<MediaFiles><MediaFile delivery="progressive" type="video/mp4" width="1920" height="1080"><![CDATA[{p['url']}]]></MediaFile></MediaFiles>
+</Linear></Creative></Creatives></InLine></Ad></VAST>"""
+        self.send_text(x, "application/xml")
+
+    def vmap(self, tid):
+        t = db.title(tid)
+        dur = int((t or {}).get("runtime", 0)) * 60
+        s = build_ad_schedule(t, dur, self.base) if t else {"preroll": [], "midrolls": []}
+        breaks = []
+        if s["preroll"]:
+            breaks.append(("start", "preroll", s["preroll"][0]["id"]))
+        for i, m in enumerate(s["midrolls"]):
+            o = m["offset"]
+            breaks.append((f"{o // 3600:02d}:{(o % 3600) // 60:02d}:{o % 60:02d}.000", f"midroll-{i + 1}", m["ads"][0]["id"]))
+        body = "".join(
+            f'<vmap:AdBreak timeOffset="{off}" breakType="linear" breakId="{bid}"><vmap:AdSource allowMultipleAds="true" followRedirects="true">'
+            f'<vmap:AdTagURI templateType="vast3"><![CDATA[{self.base}/vast/{aid}.xml]]></vmap:AdTagURI></vmap:AdSource></vmap:AdBreak>'
+            for off, bid, aid in breaks)
+        self.send_text(f'<?xml version="1.0" encoding="UTF-8"?><vmap:VMAP xmlns:vmap="http://www.iab.net/videosuite/vmap" version="1.0">{body}</vmap:VMAP>',
+                       "application/xml")
+
+    # ---- live HLS relay
+    def live_proxy_entry(self, lid):
+        ch = db.live(lid)
+        if not ch:
+            return self.error(404, "not found")
+        st = live_status(ch, self.base)
+        if not st.get("upstream"):
+            return self.error(503, st.get("note") or "stream offline")
+        return self.hls_proxy(st["upstream"])
+
+    def hls_proxy(self, url):
+        if not re.match(r"^https?://", url or ""):
+            return self.error(400, "bad url")
+        try:
+            r = https_get(url, timeout=10, headers={"Accept": "*/*", "Origin": "https://kick.com",
+                                                     "Referer": "https://kick.com/"})
+        except urllib.error.HTTPError as e:
+            return self.error(e.code, "upstream error")
+        except Exception as e:  # noqa: BLE001
+            return self.error(502, f"upstream failed: {e}")
+        with r:
+            ctype = r.headers.get("Content-Type", "")
+            final = r.geturl()
+            if "mpegurl" in ctype.lower() or final.split("?")[0].endswith(".m3u8"):
+                text = r.read().decode("utf-8", "replace")
+                return self.send_text(self.rewrite_playlist(text, final), "application/vnd.apple.mpegurl")
+            self.send_response(200)
+            self.cors()
+            self.send_header("Content-Type", ctype or "application/octet-stream")
+            if r.headers.get("Content-Length"):
+                self.send_header("Content-Length", r.headers["Content-Length"])
+            else:
+                self.send_header("Transfer-Encoding", "identity")
+                self.close_connection = True
+            self.end_headers()
+            res = "live:" + urllib.parse.urlparse(url).netloc
+            while True:
+                buf = r.read(CHUNK)
+                if not buf:
+                    break
+                self.wfile.write(buf)
+                meter.add(self.client_address[0], res, "live", len(buf))
+
+    def rewrite_playlist(self, text, base_url):
+        def prox(u):
+            return f"{self.base}/hlsproxy?u=" + urllib.parse.quote(urllib.parse.urljoin(base_url, u), safe="")
+        out = []
+        for line in text.splitlines():
+            s = line.strip()
+            if s and not s.startswith("#"):
+                out.append(prox(s))
+            elif 'URI="' in s:
+                out.append(re.sub(r'URI="([^"]+)"', lambda m: f'URI="{prox(m.group(1))}"', line))
+            else:
+                out.append(line)
+        return "\n".join(out) + "\n"
+
+    # ---- admin API
+    def api_files(self):
+        files = []
+        for kind, sub in UPLOAD_DIRS.items():
+            d = os.path.join(MEDIA_DIR, sub)
+            for name in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+                if name.startswith(".") or name.endswith(".part"):
+                    continue
+                p = os.path.join(d, name)
+                files.append({"kind": kind, "path": f"media/{sub}/{name}", "size": os.path.getsize(p)})
+        self.send_json({"files": files})
+
+    def api_upload(self, q):
+        kind = (q.get("kind") or ["video"])[0]
+        name = os.path.basename((q.get("name") or ["upload.bin"])[0])
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", name) or "upload.bin"
+        if kind not in UPLOAD_DIRS:
+            return self.error(400, "kind must be video|ad|image|subtitle")
+        d = os.path.join(MEDIA_DIR, UPLOAD_DIRS[kind])
+        os.makedirs(d, exist_ok=True)
+        # never overwrite: 'poster.jpg' uploaded for two titles must stay two files
+        # (macOS file names are case-insensitive, so compare lower-case)
+        existing = {f.lower() for f in os.listdir(d)}
+        base, ext = os.path.splitext(name)
+        k = 1
+        while name.lower() in existing or (name + ".part").lower() in existing:
+            k += 1
+            name = f"{base}-{k}{ext}"
+        dest = os.path.join(d, name)
+        n = int(self.headers.get("Content-Length") or 0)
+        tmp = dest + ".part"
+        with open(tmp, "wb") as f:
+            left = n
+            while left > 0:
+                buf = self.rfile.read(min(CHUNK, left))
+                if not buf:
+                    break
+                f.write(buf)
+                left -= len(buf)
+        os.replace(tmp, dest)
+        if kind in ("video", "ad") and name.lower().endswith((".mkv", ".webm")):
+            return self.send_json(dict({"ok": True, "path": f"media/{UPLOAD_DIRS[kind]}/{name}", "size": n},
+                                       **self.inspect_matroska(dest), compat=compat_check(dest)))
+        if kind == "video" and name.lower().endswith((".mp4", ".m4v", ".mov")):
+            c = compat_check(dest)
+            warn = ["Audio is Dolby Digital only: plays on Roku; a simulator copy with AAC audio is being made."] if c.get("needed") else []
+            return self.send_json({"ok": True, "path": f"media/{UPLOAD_DIRS[kind]}/{name}", "size": n, "compat": c, "warnings": warn})
+        if kind == "subtitle":
+            with open(dest, "rb") as f:
+                text = decode_subtitle_bytes(f.read())
+            cues = parse_subtitles(text)
+            if not cues:
+                os.remove(dest)
+                return self.error(400, "no subtitle cues found - is this a valid .srt file?")
+            with open(dest, "w", encoding="utf-8") as f:
+                f.write(text)
+            return self.send_json({"ok": True, "path": f"media/subtitles/{name}", "size": n, "cues": len(cues)})
+        self.send_json({"ok": True, "path": f"media/{UPLOAD_DIRS[kind]}/{name}", "size": n})
+
+    def inspect_matroska(self, full):
+        """Probe an MKV and pull out any embedded text subtitles as .srt files."""
+        out = {}
+        try:
+            out["probe"] = mkv.probe(full)
+        except Exception as e:  # noqa: BLE001
+            return {"probe": None, "warnings": [f"Could not read this MKV: {e}"], "subtitles": []}
+        try:
+            sub_dir = os.path.join(MEDIA_DIR, "subtitles")
+            os.makedirs(sub_dir, exist_ok=True)
+            out["subtitles"] = mkv.extract_to_srt_files(full, sub_dir, "media/subtitles")
+        except Exception as e:  # noqa: BLE001
+            out["subtitles"] = []
+            out["probe"]["warnings"].append(f"Embedded subtitles could not be extracted: {e}")
+        out["warnings"] = out["probe"]["warnings"]
+        out["duration"] = out["probe"]["duration"]
+        return out
+
+    def api_probe(self, rel):
+        full = os.path.realpath(os.path.join(ROOT, rel))
+        if not full.startswith(os.path.realpath(MEDIA_DIR) + os.sep) or not os.path.isfile(full):
+            return self.error(404, "file not found")
+        if not full.lower().endswith((".mkv", ".webm")):
+            return self.send_json({"probe": None, "warnings": [], "subtitles": [], "compat": compat_check(full),
+                                   "note": "only Matroska files are fully inspected"})
+        return self.send_json(dict(self.inspect_matroska(full), compat=compat_check(full)))
+
+    def api_mirror(self):
+        """Download a remote video URL into media/videos so it is served locally."""
+        body = self.read_json() or {}
+        url, tid = body.get("url", ""), body.get("titleId")
+        if not re.match(r"^https?://", url):
+            return self.error(400, "url required")
+        name = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(urllib.parse.urlparse(url).path)) or "video.mp4"
+        dest = os.path.join(MEDIA_DIR, "videos", name)
+
+        def worker():
+            try:
+                with https_get(url, timeout=30, headers={"Accept": "*/*"}) as r, open(dest + ".part", "wb") as f:
+                    shutil.copyfileobj(r, f, CHUNK)
+                os.replace(dest + ".part", dest)
+                with db.lock:
+                    t = db.title(tid) if tid else None
+                    if t:
+                        if t.get("video") == url:
+                            t["video"] = f"media/videos/{name}"
+                        for e in t.get("episodes", []):
+                            if e.get("video") == url:
+                                e["video"] = f"media/videos/{name}"
+                        db.save()
+                print(f"[mirror] done {url} -> {dest}")
+            except Exception as e:  # noqa: BLE001
+                print(f"[mirror] failed {url}: {e}")
+        threading.Thread(target=worker, daemon=True).start()
+        self.send_json({"ok": True, "started": True, "path": f"media/videos/{name}"})
+
+    def admin_write(self, method, path, q):
+        coll_map = {"titles": "titles", "ads": "ads", "live": "live"}
+        m = re.match(r"^/api/admin/(titles|ads|live)(?:/([^/]+))?$", path)
+        if path == "/api/admin/youtube" and method == "PUT":
+            body = self.read_json()
+            if not isinstance(body, dict) or not isinstance(body.get("items"), list):
+                return self.error(400, "expected {items: [...]}")
+            items, seen = [], set()
+            for i, e in enumerate(body["items"]):
+                vid = youtube.video_id(str(e.get("url") or ""))
+                if not vid:
+                    return self.error(400, f"item {i + 1}: not a YouTube video link")
+                eid = str(e.get("id") or "")
+                if not eid or eid in seen:
+                    eid = f"yt-{int(time.time() * 1000) % 10**9}-{i}"
+                seen.add(eid)
+                items.append({"id": eid, "name": str(e.get("name") or "").strip()[:60],
+                              "url": f"https://www.youtube.com/watch?v={vid}", "enabled": e.get("enabled", True) is not False})
+            with db.lock:
+                db.data["youtube"] = items
+                db.save()
+            return self.send_json({"ok": True, "items": items})
+        if path == "/api/admin/fast" and method == "PUT":
+            body = self.read_json()
+            if not isinstance(body, dict) or not isinstance(body.get("channels"), list):
+                return self.error(400, "expected {channels: [...]}")
+            with db.lock:
+                db.data["fast"]["channels"] = body["channels"]
+                db.save()
+            tv.warm()       # rebuild pools whose query changed
+            return self.send_json({"ok": True})
+        if path == "/api/admin/settings" and method == "PUT":
+            body = self.read_json()
+            if not isinstance(body, dict):
+                return self.error(400, "bad json")
+            with db.lock:
+                db.data["settings"].update(body)
+                db.save()
+            compat.PREFERRED_LANGUAGE = db.data["settings"].get("audioLanguage", "eng")
+            return self.send_json(db.data["settings"])
+        if path == "/api/admin/stats/reset" and method == "POST":
+            with db.lock:
+                db.data["stats"] = {"impressions": {}, "completes": {}, "plays": {}}
+                db.save()
+            return self.send_json({"ok": True})
+        if not m:
+            return self.error(404, "no route")
+        coll, oid = coll_map[m.group(1)], m.group(2)
+        items = db.data[coll]
+        with db.lock:
+            if method == "DELETE" and oid:
+                db.data[coll] = [i for i in items if i.get("id") != oid]
+                db.save()
+                return self.send_json({"ok": True})
+            body = self.read_json()
+            if not isinstance(body, dict):
+                return self.error(400, "bad json")
+            if method == "POST" and not oid:  # create
+                body["id"] = slugify(body.get("id") or body.get("title") or body.get("name"))
+                while any(i.get("id") == body["id"] for i in items):
+                    body["id"] += "-" + uuid.uuid4().hex[:4]
+                body.setdefault("added", int(time.time()))
+                items.append(body)
+                db.save()
+                if coll == "ads":
+                    ensure_sprites(body)
+                return self.send_json(body, 201)
+            if method == "PUT" and oid:  # replace
+                for idx, i in enumerate(items):
+                    if i.get("id") == oid:
+                        body["id"] = oid
+                        items[idx] = body
+                        db.save()
+                        return self.send_json(body)
+                return self.error(404, "not found")
+        return self.error(405, "method not allowed")
+
+
+def main():
+    global db
+    ap = argparse.ArgumentParser(description="NEXUS local CDN")
+    ap.add_argument("--host", default="0.0.0.0")
+    ap.add_argument("--port", type=int, default=int(os.environ.get("NEXUS_PORT", 8787)))
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args()
+    for sub in UPLOAD_DIRS.values():
+        os.makedirs(os.path.join(MEDIA_DIR, sub), exist_ok=True)
+    db = DB(DB_PATH)
+    global tv, music
+    music = music_mod.Music(https_get, DATA_DIR, MEDIA_DIR)
+    global viewers, recs_mcp
+    viewers = mcp_recs.Viewers(os.path.join(DATA_DIR, "viewers.json"))
+    recs_mcp = mcp_recs.RecsMCP(lambda: db.data["titles"], viewers, retro_guide)
+    threading.Thread(target=music.build, daemon=True).start()
+    tv = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "fast_cache.json"))
+    tv.warm()
+    directors.set_contact(db.data["settings"].get("wikimediaContact", ""))
+    directors.warm([d["name"] for d in directors.catalog_directors(db.data["titles"])], https_get)
+    for ad in db.data["ads"]:
+        ensure_sprites(ad)
+    compat.PREFERRED_LANGUAGE = db.data["settings"].get("audioLanguage", "eng")
+    trickplay.warm([(trickplay.key_for(t["id"]), local_media(t.get("video", ""))) for t in db.data["titles"] if t.get("type") != "series"]
+                   + [(trickplay.key_for(t["id"], e["id"]), local_media(e.get("video", "")))
+                      for t in db.data["titles"] for e in t.get("episodes", [])])
+    srv = ThreadingHTTPServer((args.host, args.port), Handler)
+    srv.daemon_threads = True
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))
+        lan = s.getsockname()[0]
+    except OSError:
+        lan = "127.0.0.1"
+    print(f"""
+  ███ NEXUS CDN running
+      Admin UI : http://localhost:{args.port}/admin
+      App API  : http://{lan}:{args.port}/api/home   (use this LAN address for a real Roku)
+      MCP      : http://localhost:{args.port}/mcp     (recommendation agent: claude mcp add --transport http nexus <this URL>)
+      Titles: {len(db.data['titles'])}  Ads: {len(db.data['ads'])}  Live channels: {len(db.data['live'])}
+  Ctrl+C to stop.
+""")
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        print("\nbye")
+
+
+if __name__ == "__main__":
+    main()

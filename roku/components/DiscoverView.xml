@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="DiscoverView" extends="Group">
+  <interface>
+    <field id="selected" type="assocarray" alwaysNotify="true"/>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="DiscoverView.brs"/>
+  <children>
+    <Rectangle translation="[40,44]" width="36" height="4" color="0x46637FFF"/>
+    <Label id="head" translation="[40,56]" width="500" color="0xE8DFCFFF" text="Discover"/>
+    <Label id="count" translation="[560,70]" width="424" horizAlign="right" color="0xA39883FF"/>
+    <Group id="buttons" translation="[40,118]"/>
+    <MarkupGrid id="grid" translation="[44,196]" itemComponentName="PosterItem"
+      itemSize="[140,250]" itemSpacing="[24,26]" numColumns="6" numRows="2"
+      drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus"/>
+    <Label id="empty" translation="[40,300]" width="940" horizAlign="center" color="0xA39883FF" visible="false"/>
+    <DirectorView id="dirView" translation="[0,196]" visible="false"/>
+    <!-- dropdown (drawn on top) -->
+    <Group id="dropdown" visible="false">
+      <Rectangle id="ddBg" width="224" height="380" color="0x2A2620FF"/>
+      <Rectangle id="ddEdge" width="224" height="3" color="0xC8A45CFF"/>
+      <LabelList id="ddList" translation="[0,8]" itemSize="[224,40]" numRows="9"
+        color="0xE8DFCFFF" focusedColor="0x1E1B17FF" vertFocusAnimationStyle="floatingFocus"
+        focusBitmapUri="pkg:/images/solid.png" focusBitmapBlendColor="0xC8A45CFF"
+        focusFootprintBitmapUri="pkg:/images/solid.png" focusFootprintBlendColor="0x433C33FF"/>
+    </Group>
+  </children>
+</component>

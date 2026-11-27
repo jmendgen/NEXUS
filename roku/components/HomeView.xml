@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<component name="HomeView" extends="Group">
+  <interface>
+    <field id="selected" type="assocarray" alwaysNotify="true"/>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="HomeView.brs"/>
+  <children>
+    <!-- hero: metadata of the focused title -->
+    <Group id="hero">
+      <Poster id="heroBg" translation="[344,0]" width="680" height="330" loadDisplayMode="scaleToZoom"/>
+      <Poster translation="[344,0]" width="460" height="330" uri="pkg:/images/home-fade-left.png" loadDisplayMode="scaleToFill"/>
+      <Poster translation="[344,170]" width="680" height="160" uri="pkg:/images/home-fade-bottom.png" loadDisplayMode="scaleToFill"/>
+      <Rectangle translation="[40,44]" width="36" height="4" color="0xC8A45CFF"/>
+      <Label id="kicker" translation="[88,34]" width="560" color="0xA39883FF" text="FEATURED"/>
+      <Label id="heroTitle" translation="[40,58]" width="600" height="56" color="0xE8DFCFFF"/>
+      <Label id="heroMeta" translation="[40,116]" width="600" color="0xC8A45CFF"/>
+      <Label id="heroGenres" translation="[40,142]" width="600" color="0xA39883FF"/>
+      <Label id="heroDesc" translation="[40,174]" width="540" height="84" wrap="true" maxLines="3" lineSpacing="2" color="0xD5CBB9FF"/>
+    </Group>
+    <RowList id="rows" translation="[40,296]" itemComponentName="PosterItem"
+      itemSize="[984,300]" rowItemSize="[[140,250]]" rowItemSpacing="[[22,0]]" itemSpacing="[0,6]"
+      numRows="2" showRowLabel="[true]" rowLabelOffset="[[0,8]]" rowLabelColor="0xE8DFCFFF"
+      drawFocusFeedback="false" rowFocusAnimationStyle="floatingFocus" vertFocusAnimationStyle="fixedFocus"/>
+    <Timer id="recsTimer" repeat="true" duration="20"/>
+    <Label id="status" translation="[40,420]" width="940" wrap="true" color="0xA39883FF" text="Connecting to NEXUS CDN…"/>
+  </children>
+</component>

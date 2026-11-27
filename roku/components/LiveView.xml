@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Live: Kick channels as Bauhaus cards (resolved and optionally relayed by the NEXUS CDN), then a
+     YouTube Live row. YouTube streams are shortcuts: OK asks the CDN to deep-link the official
+     YouTube app on this Roku (ECP), so NEXUS never plays or relays YouTube video itself. -->
+<component name="LiveView" extends="Group">
+  <interface>
+    <field id="selected" type="assocarray" alwaysNotify="true"/>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="LiveView.brs"/>
+  <children>
+    <Rectangle translation="[40,44]" width="36" height="4" color="0xC8A45CFF"/>
+    <Label id="head" translation="[40,56]" width="400" color="0xE8DFCFFF" text="Live"/>
+    <Poster translation="[40,112]" width="12" height="12" uri="pkg:/images/dot.png" blendColor="0xB4553CFF"/>
+    <Label id="sub" translation="[60,106]" width="700" color="0xA39883FF" text="KICK CHANNELS  ·  VIA NEXUS CDN"/>
+    <Group id="cards" translation="[40,140]"/>
+    <Poster translation="[40,484]" width="12" height="12" uri="pkg:/images/dot.png" blendColor="0xC8A45CFF"/>
+    <Label id="ytHead" translation="[60,478]" width="520" color="0xA39883FF" text="YOUTUBE LIVE  ·  OPENS IN THE YOUTUBE APP"/>
+    <Label id="ytStatus" translation="[400,478]" width="584" horizAlign="right" color="0xC8A45CFF" text=""/>
+    <Group id="tiles" translation="[40,506]"/>
+    <Label id="hint" translation="[40,694]" width="944" color="0x6F6657FF" text="OK  WATCH      ·      ARROWS  CHOOSE      ·      LEFT  MENU"/>
+    <Timer id="refresh" duration="60" repeat="true"/>
+    <Timer id="statusClear" duration="8" repeat="false"/>
+  </children>
+</component>

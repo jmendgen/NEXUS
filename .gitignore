@@ -1,0 +1,17 @@
+# Large media and installers (kept on disk, not in git)
+Sample Videos/
+cdn/media/
+*.dmg
+
+# Build outputs
+dist/
+tools/build/
+
+# CDN runtime data (caches, viewer state, settings incl. contact email); seed.json is the clean starting point
+cdn/data/*
+!cdn/data/seed.json
+
+# Python / macOS
+__pycache__/
+*.pyc
+.DS_Store

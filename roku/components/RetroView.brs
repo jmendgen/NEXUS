@@ -1,0 +1,289 @@
+' Retro TV EPG: rows = channels, columns = time (2 hours from the current half hour)
+sub init()
+    m.t = Theme()
+    SetFont(m.top.findNode("head"), 34, true)
+    SetFont(m.top.findNode("sub"), 13, true)
+    SetFont(m.top.findNode("clock"), 24, true)
+    SetFont(m.top.findNode("chNum"), 44, true)
+    SetFont(m.top.findNode("chName"), 14, true)
+    SetFont(m.top.findNode("nowTitle"), 24, true)
+    SetFont(m.top.findNode("nowTime"), 16, true)
+    SetFont(m.top.findNode("nextTitle"), 15)
+    SetFont(m.top.findNode("okHint"), 12, true)
+    SetFont(m.top.findNode("status"), 18)
+    m.grid = m.top.findNode("grid")
+    m.ruler = m.top.findNode("ruler")
+    m.nowLine = m.top.findNode("nowLine")
+    m.status = m.top.findNode("status")
+    m.channels = []
+    m.sel = 0
+    m.first = 0
+    m.rows = 6
+    m.rowH = 64
+    m.colX = 232                 ' timeline starts here
+    m.colW = 752                 ' timeline width (2 hours)
+    m.span = 7200
+    m.offset = 0                 ' server clock - device clock
+    m.tick = m.top.findNode("tick")
+    m.tick.observeField("fire", "onTick")
+    m.top.observeField("focusedChild", "render")
+end sub
+
+sub onShow(params as Dynamic)
+    load()
+    m.tick.control = "start"
+end sub
+
+sub focusIn(params as Dynamic)
+    m.top.setFocus(true)
+    render()
+end sub
+
+function serverNow() as Integer
+    return NowSecs() + m.offset
+end function
+
+sub load()
+    m.task = ApiGet("/api/fast/epg", "onEpg", { hours: "2.5" })
+end sub
+
+sub onTick()
+    ' reload when the guide window should advance, otherwise just move the "now" line
+    if m.winStart <> invalid and serverNow() - m.winStart >= 1800 then
+        load()
+    else
+        render()
+    end if
+end sub
+
+sub onEpg(ev as Object)
+    r = ev.getData()
+    if r = invalid or r.error <> invalid or r.channels = invalid then
+        m.status.visible = true
+        m.status.text = "Can't reach the NEXUS CDN for the programme guide."
+        return
+    end if
+    m.offset = EpochOf(r.now) - NowSecs()
+    m.winStart = EpochOf(r.start)
+    m.channels = r.channels
+    building = false
+    for each c in m.channels
+        if c.programs = invalid or c.programs.Count() = 0 then building = true
+    end for
+    m.status.visible = (m.channels.Count() = 0)
+    if m.channels.Count() = 0 then m.status.text = "No Retro TV channels are configured."
+    if m.sel >= m.channels.Count() then m.sel = 0
+    render()
+    if building then
+        m.status.visible = false
+        m.retry = CreateObject("roSGNode", "Timer")
+        m.retry.duration = 15
+        m.retry.observeField("fire", "load")
+        m.retry.control = "start"
+    end if
+end sub
+
+function hhmm(epoch as Dynamic) as String
+    d = CreateObject("roDateTime")
+    d.FromSeconds(EpochOf(epoch))
+    d.ToLocalTime()
+    return Pad2(d.GetHours()) + ":" + Pad2(d.GetMinutes())
+end function
+
+function xFor(epoch as Dynamic) as Float
+    return m.colX + (EpochOf(epoch) - m.winStart) * m.colW / m.span
+end function
+
+sub render()
+    if m.winStart = invalid then return
+    focused = m.top.isInFocusChain()
+    now = serverNow()
+    m.top.findNode("clock").text = hhmm(now)
+
+    ' time ruler
+    m.ruler.removeChildrenIndex(m.ruler.getChildCount(), 0)
+    for k = 0 to 4
+        lb = m.ruler.createChild("Label")
+        lb.text = hhmm(m.winStart + k * 1800)
+        lb.translation = [xFor(m.winStart + k * 1800) + 6, 0]
+        lb.color = m.t.muted
+        SetFont(lb, 14, true)
+        tickR = m.ruler.createChild("Rectangle")
+        tickR.translation = [xFor(m.winStart + k * 1800), 0]
+        tickR.width = 1
+        tickR.height = 22
+        tickR.color = m.t.line
+    end for
+
+    ' rows
+    if m.sel < m.first then m.first = m.sel
+    if m.sel >= m.first + m.rows then m.first = m.sel - m.rows + 1
+    m.grid.removeChildrenIndex(m.grid.getChildCount(), 0)
+    last = m.first + m.rows - 1
+    if last > m.channels.Count() - 1 then last = m.channels.Count() - 1
+    for i = m.first to last
+        ch = m.channels[i]
+        y = (i - m.first) * m.rowH
+        isSel = (i = m.sel)
+        g = m.grid.createChild("Group")
+        g.translation = [0, y]
+        head = g.createChild("Rectangle")
+        head.translation = [40, 0]
+        head.width = 184
+        head.height = m.rowH - 6
+        if isSel and focused then
+            head.color = m.t.surfaceHi
+        else
+            head.color = m.t.panel
+        end if
+        stripe = g.createChild("Rectangle")
+        stripe.translation = [40, 0]
+        stripe.width = 6
+        stripe.height = m.rowH - 6
+        stripe.color = AnyToStr(ch.color)
+        num = g.createChild("Label")
+        num.translation = [56, 0]
+        num.height = m.rowH - 6
+        num.vertAlign = "center"
+        num.text = Pad2(Int(AnyToNum(ch.number)))
+        num.color = m.t.text
+        SetFont(num, 22, true)
+        nm = g.createChild("Label")
+        nm.translation = [96, 0]
+        nm.width = 124
+        nm.height = m.rowH - 6
+        nm.vertAlign = "center"
+        nm.wrap = true
+        nm.maxLines = 2
+        nm.text = AnyToStr(ch.name)
+        nm.color = m.t.muted
+        SetFont(nm, 14, true)
+        if ch.programs = invalid or ch.programs.Count() = 0 then
+            pend = g.createChild("Label")
+            pend.translation = [m.colX + 12, 0]
+            pend.height = m.rowH - 6
+            pend.vertAlign = "center"
+            pend.text = "Building line-up from the Internet Archive…"
+            pend.color = m.t.dim
+            SetFont(pend, 15)
+        else
+            for each p in ch.programs
+                x0 = xFor(p.start)
+                x1 = xFor(p.end)
+                if x0 < m.colX then x0 = m.colX
+                if x1 > m.colX + m.colW then x1 = m.colX + m.colW
+                if x1 - x0 > 4 then
+                    isNow = (EpochOf(p.start) <= now and now < EpochOf(p.end))
+                    cell = g.createChild("Rectangle")
+                    cell.translation = [x0 + 2, 0]
+                    cell.width = x1 - x0 - 4
+                    cell.height = m.rowH - 6
+                    lab = g.createChild("Label")
+                    lab.translation = [x0 + 12, 0]
+                    lab.width = x1 - x0 - 22
+                    lab.height = m.rowH - 6
+                    lab.vertAlign = "center"
+                    lab.text = AnyToStr(p.title)
+                    if p.pick <> invalid then
+                        lab.text = "✦ " + lab.text        ' the recommendation agent's pick for this channel
+                        mark = g.createChild("Rectangle")
+                        mark.translation = [x0 + 2, 0]
+                        mark.width = x1 - x0 - 4
+                        mark.height = 3
+                        mark.color = m.t.ochre
+                    end if
+                    SetFont(lab, 15, isNow)
+                    if isSel and isNow and focused then
+                        cell.color = m.t.ochre
+                        lab.color = m.t.dark
+                    else if isSel then
+                        cell.color = m.t.surfaceHi
+                        lab.color = m.t.text
+                    else if isNow then
+                        cell.color = m.t.surface
+                        lab.color = m.t.text
+                    else
+                        cell.color = "0x2A2620FF"
+                        lab.color = m.t.muted
+                    end if
+                end if
+            end for
+        end if
+    end for
+    nx = xFor(now)
+    m.nowLine.visible = (nx >= m.colX and nx <= m.colX + m.colW)
+    m.nowLine.translation = [nx, 286]
+    m.nowLine.height = (last - m.first + 1) * m.rowH + 4
+    renderInfo(now)
+end sub
+
+sub renderInfo(now as Dynamic)
+    if m.channels.Count() = 0 then return
+    ch = m.channels[m.sel]
+    m.top.findNode("infoAccent").color = AnyToStr(ch.color)
+    m.top.findNode("chNum").text = Pad2(Int(AnyToNum(ch.number)))
+    m.top.findNode("chName").text = UCase(AnyToStr(ch.name))
+    cur = invalid
+    nxt = invalid
+    if ch.programs <> invalid then
+        for each p in ch.programs
+            if cur = invalid and EpochOf(p.start) <= now and now < EpochOf(p.end) then
+                cur = p
+            else if cur <> invalid and nxt = invalid then
+                nxt = p
+            end if
+        end for
+    end if
+    if cur = invalid then
+        m.top.findNode("nowTitle").text = "Line-up loading…"
+        m.top.findNode("nowTime").text = ""
+        m.top.findNode("pb").width = 1
+        m.top.findNode("nextTitle").text = ""
+        return
+    end if
+    m.top.findNode("nowTitle").text = AnyToStr(cur.title)
+    m.top.findNode("nowTime").text = "NOW   " + hhmm(cur.start) + " – " + hhmm(cur.end)
+    frac = (now - EpochOf(cur.start)) / ((EpochOf(cur.end) - EpochOf(cur.start)) * 1.0)
+    if frac < 0 then frac = 0
+    if frac > 1 then frac = 1
+    m.top.findNode("pb").width = Int(300 * frac) + 1
+    pick = invalid
+    for each p in ch.programs
+        if pick = invalid and p.pick <> invalid and EpochOf(p.end) > now then pick = p
+    end for
+    nt = m.top.findNode("nextTitle")
+    if pick <> invalid then
+        when = "ON NOW"
+        if EpochOf(pick.start) > now then when = hhmm(pick.start)
+        nt.color = m.t.ochre
+        nt.text = "✦ PICK  " + when + "  ·  " + AnyToStr(pick.title) + Chr(10) + AnyToStr(pick.pick)
+    else if nxt <> invalid then
+        nt.color = m.t.muted
+        nt.text = "NEXT  " + hhmm(nxt.start) + Chr(10) + AnyToStr(nxt.title)
+    else
+        nt.text = ""
+    end if
+end sub
+
+function onKeyEvent(key as String, press as Boolean) as Boolean
+    if not press then return false
+    if key = "up" then
+        if m.sel > 0 then m.sel = m.sel - 1
+        render()
+        return true
+    else if key = "down" then
+        if m.sel < m.channels.Count() - 1 then m.sel = m.sel + 1
+        render()
+        return true
+    else if key = "OK" or key = "play" then
+        if m.channels.Count() > 0 then
+            ids = []
+            for each c in m.channels
+                ids.Push(c.id)
+            end for
+            m.top.selected = { id: m.channels[m.sel].id, type: "fast", title: m.channels[m.sel].name, channels: ids, index: m.sel }
+        end if
+        return true
+    end if
+    return false
+end function

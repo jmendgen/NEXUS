@@ -1,0 +1,788 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NEXUS CDN Admin</title>
+<style>
+  :root{--bg:#1e1b17;--panel:#2a2620;--surface:#353029;--line:#4a4238;--text:#e8dfcf;--muted:#a39883;
+        --ochre:#c8a45c;--red:#b4553c;--blue:#46637f;--olive:#7a7a52}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Futura","Avenir Next","Helvetica Neue",sans-serif}
+  header{display:flex;align-items:center;gap:24px;padding:18px 28px;border-bottom:1px solid var(--line);background:var(--panel)}
+  header h1{margin:0;font-size:20px;letter-spacing:.35em;font-weight:600}
+  header .shapes{display:flex;gap:6px;align-items:center}
+  .sq{width:14px;height:14px;background:var(--red)}.ci{width:14px;height:14px;border-radius:50%;background:var(--ochre)}
+  .tr{width:0;height:0;border-left:8px solid transparent;border-right:8px solid transparent;border-bottom:14px solid var(--blue)}
+  nav{display:flex;gap:4px;margin-left:auto;flex-wrap:wrap}
+  nav button{background:none;border:0;color:var(--muted);padding:8px 14px;cursor:pointer;font:inherit;letter-spacing:.1em;text-transform:uppercase;font-size:12px}
+  nav button.on{color:var(--text);box-shadow:inset 0 -3px 0 var(--ochre)}
+  main{padding:24px 28px;max-width:1400px;margin:0 auto}
+  .grid{display:grid;grid-template-columns:340px 1fr;gap:24px}
+  @media(max-width:900px){.grid{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);padding:18px}
+  h2{font-size:13px;letter-spacing:.25em;text-transform:uppercase;color:var(--muted);margin:0 0 14px;font-weight:600}
+  .list{display:flex;flex-direction:column;gap:6px;max-height:70vh;overflow:auto}
+  .item{display:flex;gap:10px;align-items:center;padding:8px;background:var(--surface);cursor:pointer;border-left:3px solid transparent}
+  .item.on{border-left-color:var(--ochre)} .item img{width:36px;height:54px;object-fit:cover;background:#000}
+  .item small{color:var(--muted);display:block}
+  label{display:block;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin:12px 0 4px}
+  input,select,textarea{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--text);padding:8px 10px;font:inherit}
+  textarea{min-height:80px;resize:vertical} input[type=checkbox]{width:auto}
+  .row{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px}
+  .btn{background:var(--ochre);color:#1e1b17;border:0;padding:9px 16px;cursor:pointer;font:inherit;font-weight:600;letter-spacing:.08em;text-transform:uppercase;font-size:12px}
+  .btn.ghost{background:transparent;color:var(--text);border:1px solid var(--line)} .btn.red{background:var(--red);color:var(--text)}
+  .btn:disabled{opacity:.5;cursor:default}
+  .bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px}
+  .muted{color:var(--muted)} .pill{display:inline-block;padding:1px 8px;font-size:11px;background:var(--surface);margin-right:4px}
+  table{width:100%;border-collapse:collapse} td,th{text-align:left;padding:8px;border-bottom:1px solid var(--line)} th{color:var(--muted);font-weight:500;font-size:12px;text-transform:uppercase;letter-spacing:.1em}
+  .ep{display:grid;grid-template-columns:60px 60px 1fr 70px 34px;gap:6px 8px;padding:10px;margin-bottom:8px;background:var(--surface);align-items:center}
+  .ep .vidcell{grid-column:1 / span 3}.ep .subcell{grid-column:4 / span 2;display:flex;gap:4px;align-items:center}
+  .ep small{display:block;font-size:10px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:2px}
+  .vidcell{display:flex;gap:4px;align-items:center}
+  .vidcell input[type=text],.vidcell > input{min-width:0;flex:1}
+  .warn{color:#e0a27a;margin:2px 0}.okinfo{color:var(--ochre)}
+  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+  .kpi{background:var(--panel);border:1px solid var(--line);padding:14px 16px;border-left:4px solid var(--ochre)}
+  .kpi span{display:block;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
+  .kpi b{font-size:26px;font-weight:600}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px} @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  canvas{width:100%;display:block}
+  .prog{font-size:11px;color:var(--ochre);min-width:34px}
+  .sub{display:grid;grid-template-columns:1fr 90px 2fr 120px 30px;gap:6px;margin-bottom:6px;align-items:center}
+  .filebtn{position:relative;overflow:hidden;display:inline-block}
+  .filebtn input{position:absolute;inset:0;opacity:0;cursor:pointer}
+  .ep input{padding:6px}
+  .toast{position:fixed;bottom:20px;right:20px;background:var(--surface);border-left:4px solid var(--ochre);padding:12px 16px;opacity:0;transition:.3s;pointer-events:none}
+  .toast.show{opacity:1}
+  .preview{display:flex;gap:12px;margin-top:8px} .preview img{max-height:120px;background:#000}
+  video{max-width:100%;max-height:220px;background:#000}
+  code{background:var(--bg);padding:2px 6px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<header>
+  <div class="shapes"><div class="sq"></div><div class="tr"></div><div class="ci"></div></div>
+  <h1>NEXUS CDN</h1>
+  <nav id="tabs">
+    <button data-tab="titles" class="on">Titles</button>
+    <button data-tab="ads">Ads</button>
+    <button data-tab="rules">Ad Rules</button>
+    <button data-tab="live">Live</button>
+    <button data-tab="retro">Retro TV</button>
+    <button data-tab="media">Media</button>
+    <button data-tab="stats">Stats</button>
+    <button data-tab="monitor">Monitor</button>
+    <button data-tab="agents">Agents</button>
+  </nav>
+</header>
+<main>
+
+<!-- TITLES -->
+<section id="tab-titles" class="grid">
+  <div class="card">
+    <h2>Catalog</h2>
+    <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="newTitle()">+ New title</button></div>
+    <div class="list" id="titleList"></div>
+  </div>
+  <div class="card" id="titleForm">
+    <h2 id="tfHead">Edit title</h2>
+    <div class="row">
+      <div><label>Title</label><input id="t_title"></div>
+      <div><label>Type</label><select id="t_type"><option>movie</option><option>series</option></select></div>
+      <div><label>Year</label><input id="t_year" type="number"></div>
+      <div><label>Runtime (min)</label><input id="t_runtime" type="number"></div>
+      <div><label>Exact duration (s)</label><input id="t_durationSeconds" type="number" placeholder="optional"></div>
+    </div>
+    <div class="row">
+      <div><label>Age rating</label><input id="t_rating" placeholder="PG-13"></div>
+      <div><label>Score</label><input id="t_imdb" placeholder="7.5"></div>
+      <div><label>Popularity (0-100)</label><input id="t_popularity" type="number"></div>
+      <div><label>Resolution</label><input id="t_resolution" placeholder="1080p"></div>
+      <div><label>Language</label><input id="t_language"></div>
+    </div>
+    <label>Genres</label><div id="t_genres"></div>
+    <label>Collections</label>
+    <div><label style="display:inline"><input type="checkbox" id="tag_popular"> Popular</label> &nbsp;
+      <label style="display:inline"><input type="checkbox" id="tag_new"> New</label> &nbsp;
+      <label style="display:inline"><input type="checkbox" id="tag_featured"> Featured</label> &nbsp;
+      <label style="display:inline"><input type="checkbox" id="t_published"> Published</label></div>
+    <label>Description</label><textarea id="t_description"></textarea>
+    <div class="row">
+      <div><label>Director</label><input id="t_director"></div>
+      <div><label>Cast (comma separated)</label><input id="t_cast"></div>
+    </div>
+    <div class="row">
+      <div><label>Poster (2:3) path or URL</label><input id="t_poster"><input type="file" accept="image/*" onchange="uploadInto(this,'image','t_poster')"></div>
+      <div><label>Backdrop (16:9) path or URL</label><input id="t_backdrop"><input type="file" accept="image/*" onchange="uploadInto(this,'image','t_backdrop')"></div>
+    </div>
+    <div class="preview"><img id="pv_poster"><img id="pv_backdrop"></div>
+
+    <div id="movieSrc">
+      <label>Video source (local path or http(s) URL — MP4, MKV or HLS .m3u8)</label>
+      <input id="t_video">
+      <div class="bar">
+        <input type="file" accept="video/*,.mkv,.webm,.m4v,.mov" onchange="uploadInto(this,'video','t_video',true)">
+        <button class="btn ghost" onclick="mirror('t_video')">Mirror remote → local CDN</button>
+        <button class="btn ghost" onclick="inspectMovie()">Inspect video</button>
+      </div>
+      <div id="mediaInfo" class="muted" style="margin-top:8px"></div>
+    </div>
+    <div id="movieSubs">
+      <label>Subtitles (.srt) <span class="muted">· label · language code · file</span></label>
+      <div id="subs"></div>
+      <button class="btn ghost" onclick="addSub()">+ Subtitle track</button>
+    </div>
+    <div id="seriesSrc" class="hidden">
+      <label>Episodes</label>
+      <div id="eps"></div>
+      <div class="bar" style="margin-top:8px">
+        <button class="btn ghost" onclick="addEp()">+ Episode</button>
+        <span class="btn filebtn">Upload episodes…<input type="file" accept="video/*,.mkv,.webm,.m4v,.mov" multiple onchange="bulkEpisodes(this)"></span>
+        <span class="muted" id="bulkStatus">Select several video files to add one episode each (sorted by file name).</span>
+      </div>
+    </div>
+
+    <h2 style="margin-top:22px">Ad insertion for this title</h2>
+    <div class="row">
+      <div><label>Mode</label><select id="a_mode"><option value="inherit">Use global ad rules</option><option value="custom">Custom</option><option value="off">No ads</option></select></div>
+      <div><label>Pre-roll</label><select id="a_preroll"><option value="true">On</option><option value="false">Off</option></select></div>
+      <div><label>Mid-roll offsets (e.g. 45, 5:00, 12:30)</label><input id="a_midrolls"></div>
+      <div><label>Ads per break</label><input id="a_podSize" type="number" min="1" max="5"></div>
+    </div>
+    <div class="bar">
+      <button class="btn" onclick="saveTitle()">Save</button>
+      <button class="btn red" onclick="deleteTitle()">Delete</button>
+      <a class="btn ghost" id="testPlayback" target="_blank">Test ad decision (JSON)</a>
+      <span class="muted" id="tId"></span>
+    </div>
+  </div>
+</section>
+
+<!-- ADS -->
+<section id="tab-ads" class="grid hidden">
+  <div class="card">
+    <h2>Ad library</h2>
+    <p class="muted">Upload short MP4 or MKV clips (≈10 s, H.264/AAC, up to 1080p). Duration is detected automatically.</p>
+    <label>Upload new ad</label>
+    <input type="file" accept="video/mp4,video/*,.mkv,.webm,.m4v,.mov" id="adFile">
+    <div class="row"><div><label>Name</label><input id="newAdName"></div><div><label>Advertiser</label><input id="newAdAdv"></div></div>
+    <div class="bar"><button class="btn" onclick="uploadAd()">Upload ad</button><span id="adUpStatus" class="muted"></span></div>
+  </div>
+  <div class="card">
+    <h2>Ads in rotation</h2>
+    <table><thead><tr><th>Preview</th><th>Name / advertiser</th><th>Duration</th><th>Weight</th><th>Enabled</th><th>Impr.</th><th></th></tr></thead><tbody id="adRows"></tbody></table>
+  </div>
+</section>
+
+<!-- RULES -->
+<section id="tab-rules" class="hidden">
+  <div class="card" style="max-width:760px">
+    <h2>Global ad rules</h2>
+    <p class="muted">The CDN decides which ads to show <b>each time a title starts</b> (dynamic ad insertion). The app plays the pre-roll pod first, then switches to an ad pod when playback reaches each mid-roll point, and then resumes the title. Titles set to “Custom” override these rules.</p>
+    <div class="row">
+      <div><label>Ads enabled</label><select id="s_adsEnabled"><option value="true">On</option><option value="false">Off</option></select></div>
+      <div><label>Pre-roll</label><select id="s_prerollEnabled"><option value="true">On</option><option value="false">Off</option></select></div>
+      <div><label>Mid-roll</label><select id="s_midrollEnabled"><option value="true">On</option><option value="false">Off</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>Mid-roll every (seconds)</label><input id="s_midrollInterval" type="number"></div>
+      <div><label>Ads per pre-roll</label><input id="s_prerollPodSize" type="number" min="0" max="5"></div>
+      <div><label>Ads per mid-roll</label><input id="s_podSize" type="number" min="1" max="5"></div>
+      <div><label>Rotation</label><select id="s_rotation"><option>round-robin</option><option>weighted</option><option>random</option></select></div>
+    </div>
+    <div class="row">
+      <div><label>Ad format</label><select id="s_adFormat"><option value="break">Full-screen ad break (pauses the title)</option><option value="pip">Picture-in-picture (title keeps playing)</option></select></div>
+      <div><label>PIP size (% of screen area)</label><input id="s_pipSize" type="number" min="10" max="50"></div>
+    </div>
+    <p class="muted" style="margin-top:6px">Picture-in-picture: the title stays full-screen with its sound, and the ad plays <b>silently</b> in the lower-right corner until its time runs out. Roku players have a single video decoder, so PIP ads are shown as a 10 fps flip-book that NEXUS makes from each ad automatically.</p>
+    <label>Genres offered in the Discover filter (comma separated)</label><input id="s_genres">
+    <div class="bar"><button class="btn" onclick="saveRules()">Save rules</button></div>
+  </div>
+</section>
+
+<!-- LIVE -->
+<section id="tab-live" class="hidden">
+  <div class="card">
+    <h2>Live channels (Kick)</h2>
+    <p class="muted"><b>source=kick</b>: the CDN looks up the channel on kick.com and gets its HLS playback URL.
+      <b>delivery=direct</b>: the Roku plays Kick's HLS URL itself. <b>delivery=proxy</b>: the CDN relays the HLS playlist and segments.
+      <b>source=hls</b>: plays any HLS URL you enter (for example your own OBS/ffmpeg output). The fallback HLS plays when Kick is offline or blocks the lookup.</p>
+    <div id="liveRows"></div>
+    <div class="bar"><button class="btn" onclick="saveLive()">Save channels</button></div>
+  </div>
+  <div class="card">
+    <h2>YouTube Live</h2>
+    <p class="muted">Shortcuts shown in a row under the Kick channels. NEXUS doesn't play or relay YouTube: choosing one makes the CDN
+      tell the Roku (ECP on port 8060) to open the official <b>YouTube app</b> on that video. The Roku needs the YouTube app installed and
+      <b>Settings › System › Advanced system settings › Control by mobile apps</b> set to <b>Enabled</b>. Paste any watch, youtu.be or /live/ link.</p>
+    <div id="ytRows"></div>
+    <div class="bar"><button class="btn ghost" onclick="addYt()">Add stream</button><button class="btn" onclick="saveYt()">Save YouTube streams</button></div>
+  </div>
+</section>
+
+<!-- RETRO TV -->
+<section id="tab-retro" class="hidden">
+  <div class="card">
+    <h2>Retro TV channels (FAST)</h2>
+    <p class="muted">Each channel searches the <b>Internet Archive</b> for public-domain or Creative Commons video (NonCommercial licences are excluded, because these channels carry ads). It picks a pool of programmes, cached for a week, and builds a fresh 24-hour line-up every day. Viewers join each programme in progress, and your ad rules add a pre-roll on tune-in and a break between programmes.
+      <br><b>Search terms</b> use Internet Archive query syntax. <b>Pin</b> or <b>exclude</b> items by their archive.org identifier, the part after <code>archive.org/details/</code>.</p>
+    <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="saveRetro()">Save channels</button><button class="btn ghost" onclick="refreshRetro()">Rebuild all line-ups</button><span class="muted" id="retroMsg"></span></div>
+    <div id="retroRows"></div>
+  </div>
+</section>
+
+<!-- MEDIA -->
+<section id="tab-media" class="hidden">
+  <div class="card">
+    <h2>Media on this CDN</h2>
+    <p class="muted">Files in <code>cdn/media</code>. Upload new files from the Titles and Ads tabs, or copy them into these folders.</p>
+    <div class="bar" style="margin:0 0 14px"><button class="btn" onclick="scanDolby()">Make simulator copies for Dolby (AC3) titles</button>
+      <span class="muted">Roku plays Dolby Digital; BrightScript Simulator can't, so NEXUS adds an AAC copy for it. Originals are untouched.</span></div>
+    <div id="dolby"></div>
+    <table><thead><tr><th>Kind</th><th>Path</th><th>Size</th></tr></thead><tbody id="fileRows"></tbody></table>
+  </div>
+</section>
+
+<!-- MONITOR (live) -->
+<section id="tab-monitor" class="hidden">
+  <div class="kpis">
+    <div class="kpi"><span>CDN throughput now</span><b id="kBps">–</b></div>
+    <div class="kpi"><span>Active streams</span><b id="kAct">–</b></div>
+    <div class="kpi"><span>Devices</span><b id="kCli">–</b></div>
+    <div class="kpi"><span>Served since start</span><b id="kTot">–</b></div>
+    <div class="kpi"><span>Ad impressions (last min)</span><b id="kImp">–</b></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Throughput · last 3 minutes</h2><canvas id="cThr" height="180"></canvas></div>
+    <div class="card"><h2>Ad impressions per minute · last 30 minutes</h2><canvas id="cImp" height="180"></canvas></div>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Active streams</h2><table><thead><tr><th>Device</th><th>Title</th><th>Type</th><th>Rate</th><th>Sent</th><th>For</th></tr></thead><tbody id="tAct"></tbody></table></div>
+    <div class="card"><h2>Bytes served per title</h2><table><tbody id="tTitles"></tbody></table></div>
+  </div>
+  <p class="muted" style="margin-top:10px">Updates every second. Counts every byte the CDN sends for video, audio, ads and the live relays (artwork excluded). Players fetch in bursts, so a stream stays listed for 12 s after its last request.</p>
+</section>
+
+<!-- AGENTS (MCP recommendations) -->
+<section id="tab-agents" class="hidden">
+  <div class="card" style="margin-bottom:16px">
+    <h2>Recommendation agent · MCP</h2>
+    <p class="muted">The CDN exposes an MCP server. Connect any MCP client (Claude Code, Claude Desktop…) and ask it to refresh recommendations; it reads each viewer's watch history and the catalogue, then publishes the <b>Recommended for you</b> row shown first on Home (the app picks it up within 20 s).</p>
+    <table>
+      <tr><td style="width:160px">Endpoint</td><td><code id="agEndpoint"></code></td></tr>
+      <tr><td>Claude Code</td><td><code id="agCC"></code></td></tr>
+      <tr><td>Claude Desktop</td><td><code id="agCD"></code></td></tr>
+      <tr><td>Then ask</td><td><code>Refresh the NEXUS recommendations</code> <span class="muted">(or use the <i>refresh_recommendations</i> prompt)</span></td></tr>
+      <tr><td>Clients seen</td><td id="agClients" class="muted">–</td></tr>
+    </table>
+  </div>
+  <div class="grid2">
+    <div class="card"><h2>Viewers &amp; published rows</h2><div id="agViewers"></div></div>
+    <div class="card"><h2>Home announcement &amp; Retro TV picks</h2><div id="agShared"></div></div>
+    <div class="card"><h2>Agent activity</h2><table><thead><tr><th>Time</th><th>Client</th><th>Tool</th><th>Arguments</th></tr></thead><tbody id="agLog"></tbody></table></div>
+  </div>
+</section>
+
+<!-- STATS -->
+<section id="tab-stats" class="hidden">
+  <div class="card" style="max-width:760px">
+    <h2>Delivery stats</h2>
+    <table><thead><tr><th>Ad</th><th>Impressions</th><th>Completes</th><th>Completion</th></tr></thead><tbody id="statAds"></tbody></table>
+    <h2 style="margin-top:24px">Plays by title</h2>
+    <table><tbody id="statPlays"></tbody></table>
+    <div class="bar"><button class="btn ghost" onclick="resetStats()">Reset stats</button></div>
+  </div>
+</section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let DB = null, cur = null;
+const api = async (method, url, body) => {
+  const r = await fetch(url, {method, headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined});
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return r.json();
+};
+const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('show'); setTimeout(() => t.classList.remove('show'), 2400); };
+const src = p => !p ? '' : /^https?:/.test(p) ? p : '/' + p;
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + b.dataset.tab));
+  ({media: loadFiles, stats: renderStats, ads: renderAds, live: () => { renderLive(); loadYt(); }, rules: renderRules, retro: loadRetro})[b.dataset.tab]?.();
+  if (b.dataset.tab === 'monitor') startMonitor(); else stopMonitor();
+  if (b.dataset.tab === 'agents') startAgents(); else stopAgents();
+});
+
+async function load() { DB = await api('GET', '/api/admin/db'); renderTitles(); if (!cur && DB.titles[0]) pickTitle(DB.titles[0].id); }
+
+// ---------- titles
+function renderTitles() {
+  $('titleList').innerHTML = DB.titles.map(t => `<div class="item ${cur && cur.id === t.id ? 'on' : ''}" onclick="pickTitle('${t.id}')">
+    <img src="${esc(src(t.poster))}"><div><b>${esc(t.title)}</b><small>${t.type} · ${t.year || ''} · ${(t.genres || []).join(', ')}</small>
+    <small>${(t.tags || []).map(x => `<span class="pill">${x}</span>`).join('')}${t.published === false ? '<span class="pill">draft</span>' : ''}${(t.subtitles || []).length || (t.episodes || []).some(e => (e.subtitles || []).length) ? '<span class="pill">CC</span>' : ''}</small></div></div>`).join('');
+}
+function genreBoxes(sel) {
+  $('t_genres').innerHTML = (DB.settings.genres || []).map(g =>
+    `<label style="display:inline-block;margin:2px 10px 2px 0;text-transform:none;letter-spacing:0;color:var(--text)"><input type="checkbox" value="${esc(g)}" ${sel.includes(g) ? 'checked' : ''}> ${esc(g)}</label>`).join('');
+}
+function pickTitle(id) {
+  cur = JSON.parse(JSON.stringify(DB.titles.find(t => t.id === id)));
+  fillForm(); renderTitles();
+}
+function newTitle() {
+  cur = {id: '', type: 'movie', title: 'New title', year: new Date().getFullYear(), runtime: 0, genres: [], tags: ['new'], published: true, episodes: [], ads: {mode: 'inherit'}};
+  fillForm(); renderTitles();
+}
+function fillForm() {
+  const t = cur;
+  ['title','type','year','runtime','durationSeconds','rating','imdb','popularity','resolution','language','description','director','poster','backdrop','video']
+    .forEach(k => $('t_' + k).value = t[k] ?? '');
+  $('t_cast').value = (t.cast || []).join(', ');
+  ['popular','new','featured'].forEach(k => $('tag_' + k).checked = (t.tags || []).includes(k));
+  $('t_published').checked = t.published !== false;
+  genreBoxes(t.genres || []);
+  const a = t.ads || {mode: 'inherit'};
+  $('a_mode').value = a.mode || 'inherit'; $('a_preroll').value = String(a.preroll ?? true);
+  $('a_midrolls').value = Array.isArray(a.midrolls) ? a.midrolls.join(', ') : (a.midrolls || ''); $('a_podSize').value = a.podSize || 1;
+  $('tfHead').textContent = t.id ? 'Edit · ' + t.title : 'New title';
+  $('tId').textContent = t.id ? 'id: ' + t.id : '';
+  $('testPlayback').href = t.id ? '/api/playback/' + t.id : '#';
+  updatePreview(); toggleType(); renderEps(); renderSubs(); $('mediaInfo').innerHTML = '';
+}
+function updatePreview() { $('pv_poster').src = src($('t_poster').value); $('pv_backdrop').src = src($('t_backdrop').value); }
+$('t_poster').oninput = $('t_backdrop').oninput = updatePreview;
+function toggleType() { const s = $('t_type').value === 'series'; $('seriesSrc').classList.toggle('hidden', !s); $('movieSrc').classList.toggle('hidden', s); $('movieSubs').classList.toggle('hidden', s); }
+$('t_type').onchange = toggleType;
+function renderEps() {
+  $('eps').innerHTML = (cur.episodes || []).map((e, i) => `<div class="ep">
+    <label style="margin:0"><small>Season</small><input value="${e.season ?? 1}" onchange="cur.episodes[${i}].season=+this.value"></label>
+    <label style="margin:0"><small>Episode</small><input value="${e.episode ?? i + 1}" onchange="cur.episodes[${i}].episode=+this.value"></label>
+    <label style="margin:0"><small>Title</small><input value="${esc(e.title)}" onchange="cur.episodes[${i}].title=this.value"></label>
+    <label style="margin:0"><small>Minutes</small><input id="epr_${i}" value="${e.runtime ?? ''}" onchange="cur.episodes[${i}].runtime=+this.value"></label>
+    <button class="btn red" style="align-self:end" title="Remove episode" onclick="cur.episodes.splice(${i},1);renderEps()">×</button>
+    <span class="vidcell">
+      <input id="epv_${i}" placeholder="Video: upload, or paste media/videos/… or an http(s) URL" value="${esc(e.video)}" onchange="cur.episodes[${i}].video=this.value">
+      <span class="btn filebtn" title="Upload a video file to the CDN">Upload video<input type="file" accept="video/*,.mkv,.webm,.m4v,.mov" onchange="uploadEpVideo(this, ${i})"></span>
+      ${/^https?:/.test(e.video || '') ? `<button class="btn ghost" title="Download this URL into the CDN" onclick="mirrorEp(${i})">Mirror</button>` : ''}
+      <span class="prog" id="epp_${i}"></span>
+    </span>
+    <span class="subcell">
+      <input placeholder="no subtitles" value="${esc(((e.subtitles || [])[0] || {}).file || '')}" onchange="setEpSub(${i}, this.value)">
+      <span class="btn ghost filebtn" title="Upload .srt subtitles">SRT<input type="file" accept=".srt,.vtt" onchange="uploadEpSub(this, ${i})"></span>
+    </span>
+  </div>`).join('') || '<p class="muted">No episodes yet. Add one, or use “Upload episodes…” to add several at once.</p>';
+}
+async function uploadEpVideo(input, i) {
+  const f = input.files[0]; if (!f) return;
+  const prog = $('epp_' + i);
+  try {
+    const dur = await probeDuration(f);
+    const r = await upload(f, 'video', p => { if (prog) prog.textContent = p + '%'; });
+    const e = cur.episodes[i];
+    e.video = r.path;
+    const d = r.duration || dur;
+    if (d) { e.runtime = Math.max(1, Math.round(d / 60)); e.durationSeconds = Math.round(d); }
+    if ((r.subtitles || []).length && !(e.subtitles || []).length) e.subtitles = r.subtitles.map(stripSub);
+    renderEps();
+    toast(`Episode ${e.episode} video uploaded${(r.subtitles || []).length ? ` (+${r.subtitles.length} embedded subtitle track)` : ''}${r.compat && r.compat.needed ? ' · Dolby audio: making simulator copy' : ''} — remember to Save`);
+    if ((r.warnings || []).length) alert(`Episode ${e.episode}: compatibility notes\n\n• ` + r.warnings.join('\n• '));
+  } catch (err) { if (prog) prog.textContent = ''; toast('Upload failed: ' + err.message); }
+}
+async function mirrorEp(i) {
+  const url = cur.episodes[i].video;
+  if (!cur.id) return toast('Save the series first, then mirror');
+  const r = await api('POST', '/api/admin/mirror', {url, titleId: cur.id});
+  toast('Downloading in background → ' + r.path + ' (episode updates when finished; reload this title)');
+}
+async function bulkEpisodes(input) {
+  const files = [...input.files].sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric: true}));
+  if (!files.length) return;
+  cur.episodes = cur.episodes || [];
+  const season = cur.episodes.length ? (cur.episodes[cur.episodes.length - 1].season || 1) : 1;
+  let n = cur.episodes.filter(e => (e.season || 1) === season).reduce((m, e) => Math.max(m, e.episode || 0), 0);
+  const warnings = [];
+  for (const [k, f] of files.entries()) {
+    $('bulkStatus').textContent = `Uploading ${k + 1} of ${files.length}: ${f.name}`;
+    try {
+      const dur = await probeDuration(f);
+      const r = await upload(f, 'video', p => $('bulkStatus').textContent = `Uploading ${k + 1} of ${files.length}: ${f.name} — ${p}%`);
+      n += 1;
+      const title = f.name.replace(/\.[^.]+$/, '').replace(/[._-]+/g, ' ').replace(/\bs\d+\s*e\d+\b/i, '').replace(/\s+/g, ' ').trim() || 'Episode ' + n;
+      const d = r.duration || dur;
+      cur.episodes.push({id: (cur.id || 'ep') + '-' + Date.now().toString(36) + k, season, episode: n, title,
+        video: r.path, runtime: d ? Math.max(1, Math.round(d / 60)) : 0, durationSeconds: d ? Math.round(d) : undefined,
+        subtitles: (r.subtitles || []).map(stripSub)});
+      if ((r.warnings || []).length) warnings.push(`${f.name}: ` + r.warnings.join(' '));
+      renderEps();
+    } catch (err) { toast(`Upload failed for ${f.name}: ${err.message}`); }
+  }
+  $('bulkStatus').textContent = `Added ${files.length} episode(s) — remember to Save`;
+  if (warnings.length) alert('Compatibility notes\n\n• ' + warnings.join('\n• '));
+  input.value = '';
+}
+function setEpSub(i, path) {
+  const e = cur.episodes[i];
+  e.subtitles = path ? [{label: (cur.subtitleLabel || 'English'), language: 'en', file: path}] : [];
+}
+async function uploadEpSub(input, i) {
+  const f = input.files[0]; if (!f) return;
+  try { const r = await upload(f, 'subtitle'); setEpSub(i, r.path); renderEps(); toast(`Subtitles uploaded (${r.cues} cues) — remember to Save`); }
+  catch (e) { toast('Subtitle upload failed: ' + e.message); }
+}
+// ---------- subtitle tracks (movies)
+function renderSubs() {
+  cur.subtitles = cur.subtitles || [];
+  $('subs').innerHTML = cur.subtitles.map((t, i) => `<div class="sub">
+    <input placeholder="Label (e.g. English)" value="${esc(t.label || '')}" onchange="cur.subtitles[${i}].label=this.value">
+    <input placeholder="en" value="${esc(t.language || '')}" onchange="cur.subtitles[${i}].language=this.value">
+    <input placeholder="media/subtitles/file.srt or URL" value="${esc(t.file || '')}" onchange="cur.subtitles[${i}].file=this.value">
+    <span class="btn ghost filebtn">Upload .srt<input type="file" accept=".srt,.vtt" onchange="uploadSub(this, ${i})"></span>
+    <button class="btn red" onclick="cur.subtitles.splice(${i},1);renderSubs()">×</button></div>`).join('') || '<p class="muted" style="margin:4px 0">No subtitle tracks yet.</p>';
+}
+function addSub() { cur.subtitles = cur.subtitles || []; cur.subtitles.push({label: cur.subtitles.length ? '' : 'English', language: cur.subtitles.length ? '' : 'en', file: ''}); renderSubs(); }
+async function uploadSub(input, i) {
+  const f = input.files[0]; if (!f) return;
+  try { const r = await upload(f, 'subtitle'); cur.subtitles[i].file = r.path; renderSubs(); toast(`Subtitles uploaded (${r.cues} cues) — remember to Save`); }
+  catch (e) { toast('Subtitle upload failed: ' + e.message); }
+}
+function addEp() { cur.episodes = cur.episodes || []; const n = cur.episodes.length + 1; cur.episodes.push({id: (cur.id || 'ep') + '-' + Date.now().toString(36), season: 1, episode: n, title: 'Episode ' + n, video: '', runtime: 0}); renderEps(); }
+
+function collect() {
+  const t = cur, num = v => v === '' ? undefined : +v;
+  t.title = $('t_title').value; t.type = $('t_type').value; t.year = num($('t_year').value); t.runtime = num($('t_runtime').value) || 0;
+  t.durationSeconds = num($('t_durationSeconds').value);
+  ['rating','imdb','resolution','language','description','director','poster','backdrop','video'].forEach(k => t[k] = $('t_' + k).value);
+  t.popularity = num($('t_popularity').value) || 0;
+  t.cast = $('t_cast').value.split(',').map(s => s.trim()).filter(Boolean);
+  t.genres = [...$('t_genres').querySelectorAll('input:checked')].map(i => i.value);
+  t.tags = ['popular','new','featured'].filter(k => $('tag_' + k).checked);
+  t.published = $('t_published').checked;
+  t.ads = {mode: $('a_mode').value, preroll: $('a_preroll').value === 'true', midrolls: $('a_midrolls').value, podSize: +$('a_podSize').value || 1};
+  return t;
+}
+async function saveTitle() {
+  const t = collect();
+  try {
+    const saved = t.id ? await api('PUT', '/api/admin/titles/' + t.id, t) : await api('POST', '/api/admin/titles', t);
+    await load(); pickTitle(saved.id); toast('Saved “' + saved.title + '”');
+  } catch (e) { toast('Error: ' + e.message); }
+}
+async function deleteTitle() {
+  if (!cur.id || !confirm('Delete “' + cur.title + '”? Media files are kept.')) return;
+  await api('DELETE', '/api/admin/titles/' + cur.id); cur = null; await load(); toast('Deleted');
+}
+
+// ---------- uploads
+async function upload(file, kind, onProgress) {
+  return new Promise((res, rej) => {
+    const x = new XMLHttpRequest();
+    x.open('PUT', `/api/admin/upload?kind=${kind}&name=${encodeURIComponent(file.name)}`);
+    x.upload.onprogress = e => onProgress && onProgress(Math.round(e.loaded / e.total * 100));
+    x.onload = () => x.status < 300 ? res(JSON.parse(x.responseText)) : rej(new Error((() => { try { return JSON.parse(x.responseText).error } catch (e) { return x.statusText } })()));
+    x.onerror = () => rej(new Error('network'));
+    x.send(file);
+  });
+}
+const probeDuration = file => new Promise(res => {
+  const v = document.createElement('video'); v.preload = 'metadata';
+  v.onloadedmetadata = () => { res(v.duration); URL.revokeObjectURL(v.src); }; v.onerror = () => res(0);
+  v.src = URL.createObjectURL(file);
+});
+async function uploadInto(input, kind, field, isVideo) {
+  const f = input.files[0]; if (!f) return;
+  try {
+    const r = await upload(f, kind, p => toast('Uploading… ' + p + '%'));
+    $(field).value = r.path; updatePreview();
+    if (isVideo) {
+      const d = r.duration || await probeDuration(f);
+      if (d) { $('t_durationSeconds').value = Math.round(d); $('t_runtime').value = Math.max(1, Math.round(d / 60)); }
+      applyMovieProbe(r);
+    }
+    toast('Uploaded ' + r.path + ' — remember to Save');
+  } catch (e) { toast('Upload failed: ' + e.message); }
+}
+const stripSub = t => ({label: t.label, language: t.language, file: t.file});
+function compatLine(c) {
+  if (!c || (!c.needed && c.state === 'none')) return '';
+  const st = {running: 'converting the Dolby audio to AAC for the simulator…', done: '✓ simulator copy with AAC audio ready (Roku keeps Dolby Digital)',
+              error: 'simulator copy failed: ' + esc(c.error || ''), none: 'simulator copy needed'}[c.state] || c.state;
+  return `<div class="${c.state === 'error' ? 'warn' : 'okinfo'}" data-compat>🔊 ${st}</div>`;
+}
+async function watchCompat(path, el, render) {
+  for (let k = 0; k < 400; k++) {
+    let c; try { c = await api('GET', '/api/admin/compat?path=' + encodeURIComponent(path)); } catch (e) { return; }
+    render(c);
+    if (c.state !== 'running') return c;
+    await new Promise(r => setTimeout(r, 3000));
+  }
+}
+function applyMovieProbe(r) {
+  const info = $('mediaInfo');
+  const path = $('t_video').value;
+  const showCompat = c => { const old = info.querySelector('[data-compat]'); if (old) old.remove(); info.insertAdjacentHTML('beforeend', compatLine(c)); };
+  if (r && r.compat && (r.compat.needed || r.compat.state !== 'none')) setTimeout(() => watchCompat(path, info, showCompat), 0);
+  if (!r || !r.probe) { info.innerHTML = (r && r.warnings || []).map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('') + compatLine(r && r.compat); return; }
+  const p = r.probe;
+  const tr = p.tracks.map(t => `${t.type}: ${esc(t.codecName)}${t.width ? ` ${t.width}×${t.height}` : ''}${t.channels ? ` ${t.channels}ch` : ''}${t.type !== 'video' && t.language && t.language !== 'und' ? ` (${esc(t.language)})` : ''}`).join(' · ');
+  if (p.resolution && !$('t_resolution').value) $('t_resolution').value = p.resolution;
+  if (p.duration && !$('t_durationSeconds').value) { $('t_durationSeconds').value = Math.round(p.duration); $('t_runtime').value = Math.max(1, Math.round(p.duration / 60)); }
+  const subs = r.subtitles || [];
+  cur.subtitles = cur.subtitles || [];
+  let added = 0;
+  for (const sb of subs) if (!cur.subtitles.some(x => x.file === sb.file)) { cur.subtitles.push(stripSub(sb)); added++; }
+  if (added) renderSubs();
+  info.innerHTML = `<div class="okinfo">MKV · ${Math.round(p.duration)} s · ${tr}</div>` +
+    (subs.length ? `<div class="okinfo">Extracted ${subs.length} embedded subtitle track(s): ${subs.map(x => esc(x.label) + ' (' + x.cues + ' cues)').join(', ')}</div>` : '') +
+    (p.warnings.length ? p.warnings.map(w => `<div class="warn">⚠ ${esc(w)}</div>`).join('') : '<div class="okinfo">✓ Compatible with Roku and BrightScript Simulator</div>') +
+    compatLine(r.compat);
+}
+async function inspectMovie() {
+  const path = $('t_video').value;
+  if (!/\.(mkv|webm|mp4|m4v|mov)$/i.test(path) || /^https?:/.test(path)) return toast('Inspect works on local video files on this CDN');
+  try { applyMovieProbe(await api('GET', '/api/admin/probe?path=' + encodeURIComponent(path))); toast('MKV inspected — remember to Save if subtitles were added'); }
+  catch (e) { toast('Inspect failed: ' + e.message); }
+}
+async function mirror(field) {
+  const url = $(field).value;
+  if (!/^https?:/.test(url)) return toast('Source is already local');
+  const r = await api('POST', '/api/admin/mirror', {url, titleId: cur.id});
+  toast('Downloading in background → ' + r.path + ' (title updates when finished)');
+}
+
+// ---------- ads
+function renderAds() {
+  const imp = DB.stats.impressions || {};
+  $('adRows').innerHTML = DB.ads.map((a, i) => `<tr>
+    <td><video src="${esc(src(a.file || a.url))}" muted preload="metadata" style="width:140px" onmouseover="this.play()" onmouseout="this.pause()"></video></td>
+    <td><input value="${esc(a.name)}" onchange="DB.ads[${i}].name=this.value;saveAd(${i})"><input value="${esc(a.advertiser || '')}" placeholder="advertiser" onchange="DB.ads[${i}].advertiser=this.value;saveAd(${i})"></td>
+    <td>${(+a.duration || 10).toFixed(1)}s</td>
+    <td><input type="number" min="1" style="width:70px" value="${a.weight || 1}" onchange="DB.ads[${i}].weight=+this.value;saveAd(${i})"></td>
+    <td><input type="checkbox" ${a.enabled !== false ? 'checked' : ''} onchange="DB.ads[${i}].enabled=this.checked;saveAd(${i})"></td>
+    <td>${imp[a.id] || 0}</td>
+    <td><button class="btn red" onclick="delAd('${a.id}')">Delete</button></td></tr>`).join('');
+}
+async function saveAd(i) { const a = DB.ads[i]; await api('PUT', '/api/admin/ads/' + a.id, a); toast('Ad saved'); }
+async function delAd(id) { if (!confirm('Remove this ad from rotation?')) return; await api('DELETE', '/api/admin/ads/' + id); await load(); renderAds(); }
+async function uploadAd() {
+  const f = $('adFile').files[0]; if (!f) return toast('Choose an MP4 first');
+  $('adUpStatus').textContent = 'uploading…';
+  try {
+    const dur = await probeDuration(f);
+    const r = await upload(f, 'ad', p => $('adUpStatus').textContent = p + '%');
+    await api('POST', '/api/admin/ads', {name: $('newAdName').value || f.name.replace(/\.\w+$/, ''), advertiser: $('newAdAdv').value,
+      file: r.path, duration: Math.round((r.duration || dur || 10) * 10) / 10, weight: 1, enabled: true});
+    if ((r.warnings || []).length) alert('Ad uploaded with warnings:\n\n• ' + r.warnings.join('\n• '));
+    $('adUpStatus').textContent = 'done'; await load(); renderAds(); toast('Ad added to rotation');
+  } catch (e) { $('adUpStatus').textContent = 'failed: ' + e.message; }
+}
+
+// ---------- rules
+function renderRules() {
+  const s = DB.settings;
+  ['adsEnabled','prerollEnabled','midrollEnabled'].forEach(k => $('s_' + k).value = String(s[k] !== false));
+  ['midrollInterval','podSize','prerollPodSize','rotation'].forEach(k => $('s_' + k).value = s[k] ?? '');
+  $('s_adFormat').value = s.adFormat || 'break'; $('s_pipSize').value = s.pipSize || 25;
+  $('s_genres').value = (s.genres || []).join(', ');
+}
+async function saveRules() {
+  const b = {};
+  ['adsEnabled','prerollEnabled','midrollEnabled'].forEach(k => b[k] = $('s_' + k).value === 'true');
+  ['midrollInterval','podSize','prerollPodSize'].forEach(k => b[k] = +$('s_' + k).value || 0);
+  b.rotation = $('s_rotation').value;
+  b.adFormat = $('s_adFormat').value; b.pipSize = +$('s_pipSize').value || 25;
+  b.genres = $('s_genres').value.split(',').map(s => s.trim()).filter(Boolean);
+  DB.settings = await api('PUT', '/api/admin/settings', b); toast('Ad rules saved');
+}
+
+// ---------- live
+function renderLive() {
+  $('liveRows').innerHTML = DB.live.map((c, i) => `<div class="card" style="margin-bottom:12px;background:var(--surface)">
+    <div class="row">
+      <div><label>Display name</label><input value="${esc(c.name)}" onchange="DB.live[${i}].name=this.value"></div>
+      <div><label>Kick slug (kick.com/…)</label><input value="${esc(c.slug)}" onchange="DB.live[${i}].slug=this.value"></div>
+      <div><label>Source</label><select onchange="DB.live[${i}].source=this.value"><option ${c.source === 'kick' ? 'selected' : ''}>kick</option><option ${c.source === 'hls' ? 'selected' : ''}>hls</option></select></div>
+      <div><label>Delivery</label><select onchange="DB.live[${i}].delivery=this.value"><option ${c.delivery !== 'proxy' ? 'selected' : ''}>direct</option><option ${c.delivery === 'proxy' ? 'selected' : ''}>proxy</option></select></div>
+      <div><label>Category</label><input value="${esc(c.category || '')}" onchange="DB.live[${i}].category=this.value"></div>
+    </div>
+    <div class="row">
+      <div><label>HLS URL (source=hls)</label><input value="${esc(c.hlsUrl || '')}" onchange="DB.live[${i}].hlsUrl=this.value"></div>
+      <div><label>Fallback HLS</label><input value="${esc(c.fallbackHlsUrl || '')}" onchange="DB.live[${i}].fallbackHlsUrl=this.value"></div>
+      <div><label>Avatar path/URL</label><input value="${esc(c.avatar || '')}" onchange="DB.live[${i}].avatar=this.value"></div>
+    </div>
+    <label>Description</label><input value="${esc(c.description || '')}" onchange="DB.live[${i}].description=this.value">
+    <div class="bar"><button class="btn ghost" onclick="testLive('${c.id}', this)">Test resolve</button><span class="muted" id="lt_${c.id}"></span></div>
+  </div>`).join('');
+}
+let YT = [];
+async function loadYt() { YT = (await api('GET', '/api/admin/youtube')).items; renderYt(); }
+function renderYt() {
+  const vid = u => (String(u).match(/(?:v=|youtu\.be\/|\/live\/|\/shorts\/)([A-Za-z0-9_-]{11})/) || [])[1] || '';
+  $('ytRows').innerHTML = YT.map((e, i) => `<div class="row" style="grid-template-columns:128px minmax(120px,1fr) minmax(160px,2fr) auto auto;align-items:end;margin-bottom:10px">
+      <div>${vid(e.url) ? `<img src="/yt/thumb/${vid(e.url)}.jpg" style="width:128px;height:72px;object-fit:cover;display:block">` : ''}</div>
+      <div><label>Name</label><input value="${esc(e.name || '')}" onchange="YT[${i}].name=this.value"></div>
+      <div><label>YouTube link</label><input value="${esc(e.url || '')}" onchange="YT[${i}].url=this.value;renderYt()"></div>
+      <div><label><input type="checkbox" ${e.enabled !== false ? 'checked' : ''} onchange="YT[${i}].enabled=this.checked"> Show</label></div>
+      <div><button class="btn ghost" onclick="YT.splice(${i},1);renderYt()">Remove</button></div>
+    </div>`).join('') || '<p class="muted">No YouTube streams.</p>';
+}
+function addYt() { YT.push({ id: '', name: '', url: '', enabled: true }); renderYt(); }
+async function saveYt() {
+  try { YT = (await api('PUT', '/api/admin/youtube', { items: YT })).items; renderYt(); toast('YouTube streams saved'); }
+  catch (e) { toast(e.message); }
+}
+async function saveLive() { for (const c of DB.live) await api('PUT', '/api/admin/live/' + c.id, c); toast('Live channels saved'); }
+async function testLive(id) {
+  $('lt_' + id).textContent = 'checking kick.com…';
+  try { const r = await api('GET', '/api/live/' + id);
+    $('lt_' + id).innerHTML = `${r.isLive ? '🟢 LIVE' : '⚪ offline'} ${esc(r.streamTitle || '')} ${r.viewers ? '· ' + r.viewers + ' viewers' : ''} ${r.note ? '· ' + esc(r.note) : ''}<br><code>${esc(r.url || 'no playable url')}</code>`;
+  } catch (e) { $('lt_' + id).textContent = e.message; }
+}
+
+// ---------- retro tv
+let RETRO = null;
+async function loadRetro() { RETRO = await api('GET', '/api/admin/fast'); renderRetro(); }
+function renderRetro() {
+  const col = c => '#' + String(c.color || '0x46637FFF').slice(2, 8);
+  $('retroRows').innerHTML = RETRO.channels.map((c, i) => { const st = RETRO.status[c.id] || {}; return `
+  <div class="card" style="margin-bottom:12px;background:var(--surface);border-left:6px solid ${col(c)}">
+    <div class="row">
+      <div style="max-width:90px"><label>Ch.</label><input type="number" value="${c.number}" onchange="RETRO.channels[${i}].number=+this.value"></div>
+      <div><label>Name</label><input value="${esc(c.name)}" onchange="RETRO.channels[${i}].name=this.value"></div>
+      <div style="max-width:120px"><label>Colour</label><input type="color" value="${col(c)}" onchange="RETRO.channels[${i}].color='0x'+this.value.slice(1).toUpperCase()+'FF'"></div>
+      <div style="max-width:110px"><label>Enabled</label><select onchange="RETRO.channels[${i}].enabled=this.value==='true'"><option value="true" ${c.enabled !== false ? 'selected' : ''}>On</option><option value="false" ${c.enabled === false ? 'selected' : ''}>Off</option></select></div>
+      <div style="max-width:110px"><label>Min (min)</label><input type="number" value="${Math.round((c.minLength || 600) / 60)}" onchange="RETRO.channels[${i}].minLength=this.value*60"></div>
+      <div style="max-width:110px"><label>Max (min)</label><input type="number" value="${Math.round((c.maxLength || 3600) / 60)}" onchange="RETRO.channels[${i}].maxLength=this.value*60"></div>
+    </div>
+    <div class="row">
+      <div><label>Archive collections (comma separated)</label><input value="${esc((c.collections || []).join(', '))}" onchange="RETRO.channels[${i}].collections=this.value.split(',').map(x=>x.trim()).filter(Boolean)"></div>
+      <div style="flex:2"><label>Search terms</label><input value="${esc(c.query || '')}" onchange="RETRO.channels[${i}].query=this.value"></div>
+    </div>
+    <div class="row">
+      <div><label>Pin identifiers</label><input placeholder="e.g. Bonanza_pd" value="${esc((c.pin || []).join(', '))}" onchange="RETRO.channels[${i}].pin=this.value.split(',').map(x=>x.trim()).filter(Boolean)"></div>
+      <div><label>Exclude identifiers</label><input value="${esc((c.exclude || []).join(', '))}" onchange="RETRO.channels[${i}].exclude=this.value.split(',').map(x=>x.trim()).filter(Boolean)"></div>
+    </div>
+    <div class="bar"><button class="btn ghost" onclick="refreshRetro('${c.id}')">Rebuild line-up</button>
+      <span class="muted">${st.building ? 'building…' : `${st.programs || 0} programmes in pool`}${st.fetched ? ' · fetched ' + new Date(st.fetched * 1000).toLocaleString() : ''}${st.error ? ' · <span class="warn">' + esc(st.error) + '</span>' : ''}</span></div>
+  </div>`; }).join('');
+}
+async function saveRetro() { await api('PUT', '/api/admin/fast', {channels: RETRO.channels}); toast('Channels saved — line-ups with changed searches are rebuilding'); setTimeout(loadRetro, 1500); }
+async function refreshRetro(id) { await api('POST', '/api/admin/fast/refresh' + (id ? '?id=' + id : '')); toast('Rebuilding from the Internet Archive…'); setTimeout(loadRetro, 1200); }
+
+// ---------- live monitor
+let monTimer = null;
+const fmtBps = b => b >= 1e6 ? (b / 1e6).toFixed(1) + ' Mb/s' : b >= 1e3 ? (b / 1e3).toFixed(0) + ' kb/s' : b + ' b/s';
+const fmtBytes = b => b >= 1e9 ? (b / 1e9).toFixed(2) + ' GB' : b >= 1e6 ? (b / 1e6).toFixed(1) + ' MB' : (b / 1e3).toFixed(0) + ' kB';
+const fmtDur = s => s >= 3600 ? Math.floor(s / 3600) + 'h ' + Math.floor(s % 3600 / 60) + 'm' : s >= 60 ? Math.floor(s / 60) + 'm ' + (s % 60) + 's' : s + 's';
+function canvasCtx(id) {
+  const c = $(id), dpr = window.devicePixelRatio || 1, w = c.clientWidth, h = c.clientHeight || 180;
+  if (c.width !== w * dpr) { c.width = w * dpr; c.height = h * dpr; }
+  const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h); return [g, w, h];
+}
+function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
+function drawThroughput(series) {
+  const [g, w, h] = canvasCtx('cThr'); const pad = 34;
+  const pts = series.slice(-180), max = Math.max(1e6, ...pts) * 1.15;
+  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '11px Futura, sans-serif';
+  for (let i = 0; i <= 3; i++) { const y = h - 18 - (h - 30) * i / 3; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(fmtBps(max * i / 3).replace(' ', ''), 0, y + 4); }
+  if (!pts.length) return;
+  const x = i => pad + (w - pad) * i / Math.max(1, 179 ), y = v => h - 18 - (h - 30) * v / max;
+  const off = 180 - pts.length;
+  g.beginPath(); g.moveTo(x(off), h - 18); pts.forEach((v, i) => g.lineTo(x(off + i), y(v))); g.lineTo(x(off + pts.length - 1), h - 18); g.closePath();
+  g.fillStyle = 'rgba(200,164,92,.18)'; g.fill();
+  g.beginPath(); pts.forEach((v, i) => i ? g.lineTo(x(off + i), y(v)) : g.moveTo(x(off + i), y(v))); g.strokeStyle = css('--ochre'); g.lineWidth = 2; g.stroke();
+  g.fillStyle = css('--muted'); g.fillText('-3 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
+}
+function drawImpressions(per) {
+  const [g, w, h] = canvasCtx('cImp'); const pad = 24, max = Math.max(4, ...per);
+  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '11px Futura, sans-serif';
+  for (let i = 0; i <= 2; i++) { const y = h - 18 - (h - 30) * i / 2; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(Math.round(max * i / 2), 0, y + 4); }
+  const bw = (w - pad) / per.length;
+  per.forEach((v, i) => { const bh = (h - 30) * v / max; g.fillStyle = i === per.length - 1 ? css('--red') : css('--blue'); g.fillRect(pad + i * bw + 2, h - 18 - bh, bw - 4, bh); });
+  g.fillStyle = css('--muted'); g.fillText('-30 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
+}
+async function pollMonitor() {
+  let d; try { d = await api('GET', '/api/admin/live-stats'); } catch (e) { return; }
+  $('kBps').textContent = fmtBps(d.bpsNow); $('kAct').textContent = d.active.length; $('kCli').textContent = d.clients;
+  $('kTot').textContent = fmtBytes(d.totalBytes); $('kImp').textContent = d.impressionsLastMinute;
+  drawThroughput(d.series); drawImpressions(d.impressionsPerMinute);
+  $('tAct').innerHTML = d.active.length ? d.active.map(a => `<tr><td>${esc(a.client)}</td><td>${esc(a.title)}</td><td><span class="pill">${a.kind}</span></td><td>${fmtBps(a.bps)}</td><td>${fmtBytes(a.bytes)}</td><td>${fmtDur(d.now - a.since)}</td></tr>`).join('')
+    : '<tr><td colspan="6" class="muted">Nothing streaming right now.</td></tr>';
+  $('tTitles').innerHTML = d.perTitle.map(([t, b]) => `<tr><td>${esc(t)}</td><td style="text-align:right">${fmtBytes(b)}</td></tr>`).join('') || '<tr><td class="muted">No traffic yet.</td></tr>';
+}
+function startMonitor() { stopMonitor(); pollMonitor(); monTimer = setInterval(pollMonitor, 1000); }
+function stopMonitor() { if (monTimer) clearInterval(monTimer); monTimer = null; }
+
+// ---------- agents (MCP)
+let agTimer = null;
+const ago = t => { const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s < 60 ? s + 's ago' : s < 3600 ? Math.floor(s / 60) + 'm ago' : s < 86400 ? Math.floor(s / 3600) + 'h ago' : Math.floor(s / 86400) + 'd ago'; };
+async function pollAgents() {
+  let d; try { d = await api('GET', '/api/admin/agents'); } catch (e) { return; }
+  const ep = location.origin + '/mcp';
+  $('agEndpoint').textContent = ep;
+  $('agCC').textContent = 'claude mcp add --transport http nexus ' + ep;
+  $('agCD').textContent = 'python3 ' + (d.bridge || 'cdn/mcp_stdio.py') + ' ' + ep + '   (as a local MCP server command)';
+  $('agClients').innerHTML = d.clients.length ? d.clients.slice().reverse().map(c => esc(c.name) + ' <span class="muted">· connected ' + ago(c.since) + '</span>').join('<br>') : 'No MCP client has connected yet.';
+  $('agViewers').innerHTML = d.viewers.length ? d.viewers.map(v => `
+    <div style="border-top:1px solid var(--line);padding:10px 0">
+      <b>${esc(v.name)}</b> <span class="muted">· ${esc(v.viewer)} · seen ${ago(v.lastSeen)}</span>
+      <div class="muted" style="margin:4px 0">Watched: ${v.history.map(h => esc(h.title) + ' ' + Math.round(h.progress * 100) + '%').join(' · ') || '—'}</div>
+      <div class="muted" style="margin:4px 0">My List: ${v.myList.map(esc).join(' · ') || '—'} &nbsp;|&nbsp; 👍 ${v.likes.map(esc).join(', ') || '—'} &nbsp;|&nbsp; 👎 ${v.dislikes.map(esc).join(', ') || '—'}</div>
+      <div class="muted" style="margin:4px 0">Parental: ${v.parental.maxRating ? 'limit <b>' + esc(v.parental.maxRating) + '</b>' : 'no limit'} · ${v.parental.hasPin ? 'PIN set' : 'no PIN'}
+        ${v.parental.hasPin || v.parental.maxRating ? `<button class="btn ghost" style="padding:2px 10px;margin-left:8px" onclick="resetParental('${esc(v.viewer)}')">Reset PIN &amp; limit</button>` : ''}</div>
+      ${v.recs ? `<div style="margin-top:6px"><span class="pill">${esc(v.recs.by || 'agent')}</span> <b>${esc(v.recs.headline)}</b> <span class="muted">· ${ago(v.recs.published)}</span>
+        <button class="btn ghost" style="float:right;padding:2px 10px" onclick="clearRecs('${esc(v.viewer)}')">Clear</button>
+        <ol style="margin:6px 0 0 18px;padding:0">${v.recs.items.map(i => `<li>${esc(i.title)} <span class="muted">— ${esc(i.reason)}</span></li>`).join('')}</ol></div>`
+        : '<div class="muted">No recommendations published yet.</div>'}
+    </div>`).join('') : '<p class="muted">No viewers yet — play something in the app and its watch history appears here.</p>';
+  const a = d.announcement, rp = (d.retroPicks || {}).picks || {};
+  $('agShared').innerHTML = (a && a.expires * 1000 > Date.now()
+      ? `<div><span class="pill">${esc(a.by || 'agent')}</span> <b>${esc(a.headline)}</b> <span class="muted">· ${ago(a.published)} · shown until ${new Date(a.expires * 1000).toLocaleDateString()}</span>
+         <ol style="margin:6px 0 0 18px;padding:0">${a.items.map(i => `<li>${esc(((DB || {}).titles || []).find(t => t.id === i.id)?.title || i.id)} <span class="muted">— ${esc(i.reason)}</span></li>`).join('')}</ol></div>`
+      : '<p class="muted">No announcement on Home. The agent adds one with publish_announcement.</p>')
+    + (Object.keys(rp).length
+      ? `<div style="margin-top:10px"><b>Retro TV picks</b> <span class="muted">· ${ago(d.retroPicks.published)}</span><ul style="margin:6px 0 0 18px;padding:0">${Object.entries(rp).map(([c, p]) =>
+          `<li>${esc(c)}: ${esc(p.title)} <span class="muted">at ${new Date(p.start * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})} — ${esc(p.reason)}</span></li>`).join('')}</ul></div>`
+      : '<p class="muted">No Retro TV picks yet. The agent adds them with publish_retro_picks.</p>');
+  $('agLog').innerHTML = d.log.length ? d.log.map(l => `<tr><td>${new Date(l.t * 1000).toLocaleTimeString()}</td><td>${esc(l.client)}</td><td>${l.ok ? '' : '<span class="warn">✗</span> '}${esc(l.tool)}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.error || JSON.stringify(l.args))}">${esc(l.error || JSON.stringify(l.args))}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="muted">No tool calls yet.</td></tr>';
+}
+async function resetParental(v) {
+  if (!confirm('Remove the PIN and rating limit for this TV?')) return;
+  await api('POST', '/api/admin/viewers/reset-parental?viewer=' + encodeURIComponent(v)); toast('Parental controls reset'); pollAgents();
+}
+async function clearRecs(v) { await api('POST', '/api/admin/agents/clear?viewer=' + encodeURIComponent(v)); toast('Recommendations cleared'); pollAgents(); }
+function startAgents() { stopAgents(); pollAgents(); agTimer = setInterval(pollAgents, 3000); }
+function stopAgents() { if (agTimer) clearInterval(agTimer); agTimer = null; }
+
+// ---------- media & stats
+async function scanDolby() {
+  $('dolby').innerHTML = '<p class="muted">Checking every local film and episode…</p>';
+  const draw = items => $('dolby').innerHTML = items.length ? `<table><thead><tr><th>Title</th><th>Audio</th><th>Simulator copy</th></tr></thead><tbody>${items.map(i =>
+      `<tr><td>${esc(i.title)}</td><td>${esc((i.audio || []).join(', '))}</td><td>${i.state === 'done' ? '✓ ready' : i.state === 'running' ? 'converting…' : i.state === 'error' ? '<span class="warn">failed: ' + esc(i.error) + '</span>' : i.state}</td></tr>`).join('')}</tbody></table>`
+    : '<p class="okinfo">✓ No Dolby-only titles — everything already plays in the simulator.</p>';
+  let r = await api('POST', '/api/admin/compat/scan'); draw(r.items);
+  while (r.items.some(i => i.state === 'running')) { await new Promise(x => setTimeout(x, 3000)); r = await api('POST', '/api/admin/compat/scan'); draw(r.items); }
+  loadFiles();
+}
+async function loadFiles() {
+  const r = await api('GET', '/api/admin/files');
+  $('fileRows').innerHTML = r.files.map(f => `<tr><td>${f.kind}</td><td><a style="color:var(--ochre)" href="/${f.path}" target="_blank">${esc(f.path)}</a></td><td>${(f.size / 1048576).toFixed(1)} MB</td></tr>`).join('');
+}
+async function renderStats() {
+  DB = await api('GET', '/api/admin/db');
+  const s = DB.stats;
+  $('statAds').innerHTML = DB.ads.map(a => { const i = s.impressions[a.id] || 0, c = s.completes[a.id] || 0;
+    return `<tr><td>${esc(a.name)}</td><td>${i}</td><td>${c}</td><td>${i ? Math.round(c / i * 100) + '%' : '–'}</td></tr>`; }).join('');
+  $('statPlays').innerHTML = DB.titles.map(t => `<tr><td>${esc(t.title)}</td><td>${s.plays[t.id] || 0} plays</td></tr>`).join('');
+}
+async function resetStats() { await api('POST', '/api/admin/stats/reset'); renderStats(); }
+
+load();
+</script>
+</body>
+</html>

@@ -1,0 +1,746 @@
+{
+  "settings": {
+    "adsEnabled": true,
+    "prerollEnabled": true,
+    "midrollEnabled": true,
+    "midrollInterval": 300,
+    "podSize": 1,
+    "prerollPodSize": 1,
+    "rotation": "round-robin",
+    "genres": [
+      "Action",
+      "Adventure",
+      "Animation",
+      "Comedy",
+      "Crime",
+      "Documentary",
+      "Drama",
+      "Family",
+      "Fantasy",
+      "Horror",
+      "Mystery",
+      "Romance",
+      "Sci-Fi",
+      "Thriller"
+    ]
+  },
+  "titles": [
+    {
+      "id": "nexus-signal",
+      "type": "movie",
+      "title": "Nexus Signal",
+      "year": 2026,
+      "runtime": 2,
+      "durationSeconds": 90,
+      "genres": [
+        "Sci-Fi",
+        "Thriller"
+      ],
+      "rating": "PG-13",
+      "imdb": "8.1",
+      "tags": [
+        "featured",
+        "new",
+        "popular"
+      ],
+      "popularity": 99,
+      "director": "NEXUS Studio",
+      "cast": [
+        "Test Pattern",
+        "Signal Generator"
+      ],
+      "language": "English",
+      "resolution": "1080p",
+      "description": "A 1080p transmission from the edge of the network, served straight from your local NEXUS CDN. Use it to test playback, seeking and the mid-roll ad break at 0:45.",
+      "video": "media/videos/nexus-signal-1080p.mp4",
+      "ads": {
+        "mode": "custom",
+        "preroll": true,
+        "midrolls": "45",
+        "podSize": 1
+      },
+      "poster": "media/images/nexus-signal-poster.png",
+      "backdrop": "media/images/nexus-signal-backdrop.jpg",
+      "added": 1795709918,
+      "published": true,
+      "subtitles": [
+        {
+          "label": "English",
+          "language": "en",
+          "file": "media/subtitles/nexus-signal.en.srt"
+        },
+        {
+          "label": "Español",
+          "language": "es",
+          "file": "media/subtitles/nexus-signal.es.srt"
+        }
+      ]
+    },
+    {
+      "id": "neon-rain",
+      "type": "movie",
+      "title": "Neon Rain",
+      "year": 2026,
+      "runtime": 1,
+      "durationSeconds": 75,
+      "genres": [
+        "Sci-Fi",
+        "Mystery"
+      ],
+      "rating": "PG-13",
+      "imdb": "7.9",
+      "tags": [
+        "new",
+        "featured",
+        "popular"
+      ],
+      "popularity": 95,
+      "director": "NEXUS Studio",
+      "cast": [
+        "Iris Calder",
+        "Moss Okoye"
+      ],
+      "language": "English",
+      "resolution": "1080p",
+      "description": "A courier crosses a flooded megacity at night with a package that hums. Delivered as an MKV with an embedded English subtitle track.",
+      "video": "media/videos/neon-rain-1080p.mkv",
+      "ads": {
+        "mode": "custom",
+        "preroll": true,
+        "midrolls": "40",
+        "podSize": 1
+      },
+      "subtitles": [
+        {
+          "label": "English",
+          "language": "eng",
+          "file": "media/subtitles/neon-rain-1080p.eng.3.srt"
+        }
+      ],
+      "poster": "media/images/neon-rain-poster.png",
+      "backdrop": "media/images/neon-rain-backdrop.jpg",
+      "added": 1795715805,
+      "published": true
+    },
+    {
+      "id": "ochre-horizon",
+      "type": "movie",
+      "title": "Ochre Horizon",
+      "year": 2025,
+      "runtime": 2,
+      "durationSeconds": 150,
+      "genres": [
+        "Sci-Fi",
+        "Adventure"
+      ],
+      "rating": "PG-13",
+      "imdb": "7.6",
+      "tags": [
+        "featured",
+        "popular"
+      ],
+      "popularity": 93,
+      "director": "A. Varga",
+      "cast": [
+        "Mira Holt",
+        "Teo Lang"
+      ],
+      "language": "English",
+      "resolution": "1080p",
+      "description": "A survey pilot follows a signal across an amber desert planet and finds a city that should not exist.",
+      "video": "media/videos/ochre-horizon-1080p.mp4",
+      "ads": {
+        "mode": "custom",
+        "preroll": true,
+        "midrolls": "60, 1:50",
+        "podSize": 1
+      },
+      "poster": "media/images/ochre-horizon-poster.png",
+      "backdrop": "media/images/ochre-horizon-backdrop.jpg",
+      "added": 1795623518,
+      "published": true,
+      "subtitles": [
+        {
+          "label": "English",
+          "language": "en",
+          "file": "media/subtitles/ochre-horizon.en.srt"
+        }
+      ]
+    },
+    {
+      "id": "glass-archive",
+      "type": "movie",
+      "title": "The Glass Archive",
+      "year": 2024,
+      "runtime": 2,
+      "durationSeconds": 120,
+      "genres": [
+        "Mystery",
+        "Thriller"
+      ],
+      "rating": "PG-13",
+      "imdb": "7.1",
+      "tags": [
+        "popular",
+        "new"
+      ],
+      "popularity": 89,
+      "director": "R. Okafor",
+      "cast": [
+        "Lena Brandt",
+        "Isaac Moro"
+      ],
+      "language": "English",
+      "resolution": "1080p",
+      "description": "A night archivist discovers that one of the files keeps rewriting itself, and it is writing about her.",
+      "video": "media/videos/glass-archive-1080p.mp4",
+      "ads": {
+        "mode": "custom",
+        "preroll": true,
+        "midrolls": "60",
+        "podSize": 1
+      },
+      "poster": "media/images/glass-archive-poster.png",
+      "backdrop": "media/images/glass-archive-backdrop.jpg",
+      "added": 1795537118,
+      "published": true
+    },
+    {
+      "id": "sector-nine",
+      "type": "movie",
+      "title": "Long Night in Sector 9",
+      "year": 2025,
+      "runtime": 2,
+      "durationSeconds": 120,
+      "genres": [
+        "Action",
+        "Sci-Fi"
+      ],
+      "rating": "R",
+      "imdb": "6.9",
+      "tags": [
+        "popular",
+        "featured"
+      ],
+      "popularity": 87,
+      "director": "K. Ishida",
+      "cast": [
+        "Dax Romero",
+        "Uma Feld"
+      ],
+      "language": "English",
+      "resolution": "1080p",
+      "description": "One shift, one district, and a blackout that turns a routine patrol into a race until sunrise.",
+      "video": "media/videos/sector-nine-1080p.mp4",
+      "ads": {
+        "mode": "custom",
+        "preroll": true,
+        "midrolls": "60",
+        "podSize": 1
+      },
+      "poster": "media/images/sector-nine-poster.png",
+      "backdrop": "media/images/sector-nine-backdrop.jpg",
+      "added": 1795450718,
+      "published": true
+    },
+    {
+      "id": "paper-lanterns",
+      "type": "movie",
+      "title": "Paper Lanterns",
+      "year": 2023,
+      "runtime": 2,
+      "durationSeconds": 90,
+      "genres": [
+        "Drama",
+        "Romance"
+      ],
+      "rating": "PG",
+      "imdb": "7.3",
+      "tags": [
+        "new"
+      ],
+      "popularity": 72,
+      "director": "S. Laurent",
+      "cast": [
+        "Noor Haddad",
+        "Felix Arndt"
+      ],
+      "language": "English",
+      "resolution": "1080p",
+      "description": "Two strangers meet every year at the same river festival and slowly piece together a shared past.",
+      "video": "media/videos/paper-lanterns-1080p.mp4",
+      "ads": {
+        "mode": "custom",
+        "preroll": true,
+        "midrolls": "45",
+        "podSize": 1
+      },
+      "poster": "media/images/paper-lanterns-poster.png",
+      "backdrop": "media/images/paper-lanterns-backdrop.jpg",
+      "added": 1795364318,
+      "published": true
+    },
+    {
+      "id": "small-machines",
+      "type": "movie",
+      "title": "Small Machines",
+      "year": 2024,
+      "runtime": 2,
+      "durationSeconds": 90,
+      "genres": [
+        "Animation",
+        "Family",
+        "Comedy"
+      ],
+      "rating": "G",
+      "imdb": "7.8",
+      "tags": [
+        "popular",
+        "new"
+      ],
+      "popularity": 91,
+      "director": "P. Moreau",
+      "cast": [
+        "Bolt",
+        "Spindle",
+        "Ms. Gear"
+      ],
+      "language": "English",
+      "resolution": "1080p",
+      "description": "A clockwork toy and a broken vacuum robot team up to find their way home across a very large kitchen.",
+      "video": "media/videos/small-machines-1080p.mp4",
+      "ads": {
+        "mode": "custom",
+        "preroll": true,
+        "midrolls": "45",
+        "podSize": 1
+      },
+      "poster": "media/images/small-machines-poster.png",
+      "backdrop": "media/images/small-machines-backdrop.jpg",
+      "added": 1795277918,
+      "published": true
+    },
+    {
+      "id": "bauhaus-motion",
+      "type": "movie",
+      "title": "Bauhaus Motion",
+      "year": 2026,
+      "runtime": 1,
+      "durationSeconds": 60,
+      "genres": [
+        "Documentary",
+        "Drama"
+      ],
+      "rating": "G",
+      "imdb": "7.0",
+      "tags": [
+        "new",
+        "featured"
+      ],
+      "popularity": 75,
+      "director": "NEXUS Studio",
+      "cast": [
+        "Circle",
+        "Square",
+        "Triangle"
+      ],
+      "language": "None",
+      "resolution": "1080p",
+      "description": "Form follows function. A minute-long study in primary shapes and muted colour, rendered at 1080p and hosted on your local CDN.",
+      "video": "media/videos/bauhaus-motion-1080p.mp4",
+      "ads": {
+        "mode": "custom",
+        "preroll": true,
+        "midrolls": "",
+        "podSize": 2
+      },
+      "poster": "media/images/bauhaus-motion-poster.png",
+      "backdrop": "media/images/bauhaus-motion-backdrop.jpg",
+      "added": 1795191518,
+      "published": true
+    },
+    {
+      "id": "gridlines",
+      "type": "series",
+      "title": "Gridlines",
+      "year": 2025,
+      "runtime": 1,
+      "genres": [
+        "Documentary"
+      ],
+      "rating": "G",
+      "imdb": "8.0",
+      "tags": [
+        "popular",
+        "featured"
+      ],
+      "popularity": 86,
+      "director": "NEXUS Studio",
+      "cast": [
+        "Narrator"
+      ],
+      "language": "English",
+      "resolution": "1080p",
+      "description": "A short documentary series about grids, maps and the invisible lines that organise cities.",
+      "episodes": [
+        {
+          "id": "gl-1",
+          "season": 1,
+          "episode": 1,
+          "title": "Origins",
+          "runtime": 1,
+          "video": "media/videos/gl-1-1080p.mp4",
+          "description": "Where grids come from."
+        },
+        {
+          "id": "gl-2",
+          "season": 1,
+          "episode": 2,
+          "title": "Transit",
+          "runtime": 1,
+          "video": "media/videos/gl-2-1080p.mp4",
+          "description": "Lines that move people."
+        },
+        {
+          "id": "gl-3",
+          "season": 1,
+          "episode": 3,
+          "title": "Signals",
+          "runtime": 1,
+          "video": "media/videos/gl-3-1080p.mp4",
+          "description": "Networks you cannot see."
+        }
+      ],
+      "poster": "media/images/gridlines-poster.png",
+      "backdrop": "media/images/gridlines-backdrop.jpg",
+      "added": 1795105118,
+      "published": true
+    },
+    {
+      "id": "signal-noise",
+      "type": "series",
+      "title": "Signal & Noise",
+      "year": 2026,
+      "runtime": 1,
+      "genres": [
+        "Sci-Fi",
+        "Thriller"
+      ],
+      "rating": "PG-13",
+      "imdb": "7.7",
+      "tags": [
+        "popular",
+        "new"
+      ],
+      "popularity": 84,
+      "director": "NEXUS Studio",
+      "cast": [
+        "Ada Kern",
+        "Jonah Vale"
+      ],
+      "language": "English",
+      "resolution": "1080p",
+      "description": "A radio operator on a remote station starts receiving tomorrow's news, one broadcast at a time.",
+      "episodes": [
+        {
+          "id": "sn-1",
+          "season": 1,
+          "episode": 1,
+          "title": "First Contact",
+          "runtime": 1,
+          "video": "media/videos/sn-1-1080p.mp4",
+          "description": "Static becomes a voice.",
+          "subtitles": [
+            {
+              "label": "English",
+              "language": "en",
+              "file": "media/subtitles/sn-1.en.srt"
+            }
+          ]
+        },
+        {
+          "id": "sn-2",
+          "season": 1,
+          "episode": 2,
+          "title": "Interference",
+          "runtime": 1,
+          "video": "media/videos/sn-2-1080p.mp4",
+          "description": "Someone else is listening.",
+          "subtitles": [
+            {
+              "label": "English",
+              "language": "en",
+              "file": "media/subtitles/sn-2.en.srt"
+            }
+          ]
+        },
+        {
+          "id": "sn-3",
+          "season": 1,
+          "episode": 3,
+          "title": "Echo",
+          "runtime": 1,
+          "video": "media/videos/sn-3-1080p.mp4",
+          "description": "The broadcast repeats.",
+          "subtitles": [
+            {
+              "label": "English",
+              "language": "en",
+              "file": "media/subtitles/sn-3.en.srt"
+            }
+          ]
+        },
+        {
+          "id": "sn-4",
+          "season": 1,
+          "episode": 4,
+          "title": "Silence",
+          "runtime": 1,
+          "video": "media/videos/sn-4-1080p.mp4",
+          "description": "The station goes dark.",
+          "subtitles": [
+            {
+              "label": "English",
+              "language": "en",
+              "file": "media/subtitles/sn-4.en.srt"
+            }
+          ]
+        }
+      ],
+      "poster": "media/images/signal-noise-poster.png",
+      "backdrop": "media/images/signal-noise-backdrop.jpg",
+      "added": 1795018718,
+      "published": true
+    }
+  ],
+  "ads": [
+    {
+      "id": "nexus-ad-1",
+      "name": "Orbital Coffee",
+      "advertiser": "Orbital Co.",
+      "file": "media/ads/nexus-ad-1.mp4",
+      "duration": 10,
+      "weight": 3,
+      "enabled": true
+    },
+    {
+      "id": "nexus-ad-2",
+      "name": "Kinetic Motors",
+      "advertiser": "Kinetic",
+      "file": "media/ads/nexus-ad-2.mp4",
+      "duration": 10,
+      "weight": 2,
+      "enabled": true
+    },
+    {
+      "id": "nexus-ad-3",
+      "name": "Tyrell-free Androids",
+      "advertiser": "Off-World Colonies",
+      "file": "media/ads/nexus-ad-3.mp4",
+      "duration": 10,
+      "weight": 1,
+      "enabled": true
+    }
+  ],
+  "live": [
+    {
+      "id": "live-1",
+      "name": "xQc",
+      "slug": "xqc",
+      "source": "kick",
+      "delivery": "proxy",
+      "category": "Just Chatting",
+      "description": "Variety streamer, reacts and gaming.",
+      "avatar": "media/images/live-1-avatar.png",
+      "fallbackHlsUrl": "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8"
+    },
+    {
+      "id": "live-2",
+      "name": "Adin Ross",
+      "slug": "adinross",
+      "source": "kick",
+      "delivery": "proxy",
+      "category": "Just Chatting",
+      "description": "IRL and talk streams.",
+      "avatar": "media/images/live-2-avatar.png",
+      "fallbackHlsUrl": "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8"
+    },
+    {
+      "id": "live-3",
+      "name": "Amouranth",
+      "slug": "amouranth",
+      "source": "kick",
+      "delivery": "proxy",
+      "category": "Just Chatting",
+      "description": "Long-form variety and IRL streams.",
+      "avatar": "media/images/live-3-avatar.png",
+      "fallbackHlsUrl": "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8"
+    }
+  ],
+  "stats": {
+    "impressions": {},
+    "completes": {},
+    "plays": {}
+  },
+  "fast": {
+    "channels": [
+      {
+        "id": "western",
+        "number": 1,
+        "name": "Western Trail",
+        "color": "0xB4553CFF",
+        "collections": [
+          "classic_tv"
+        ],
+        "query": "western OR cowboy OR \"lone ranger\" OR bonanza OR \"cisco kid\" OR \"roy rogers\"",
+        "minLength": 600,
+        "maxLength": 5400,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      },
+      {
+        "id": "comedy",
+        "number": 2,
+        "name": "Comedy Classics",
+        "color": "0xC8A45CFF",
+        "collections": [
+          "classic_tv"
+        ],
+        "query": "comedy OR sitcom OR lucy OR \"jack benny\" OR \"beverly hillbillies\" OR \"burns and allen\"",
+        "minLength": 600,
+        "maxLength": 3600,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      },
+      {
+        "id": "mystery",
+        "number": 3,
+        "name": "Mystery & Detective",
+        "color": "0x46637FFF",
+        "collections": [
+          "classic_tv"
+        ],
+        "query": "detective OR mystery OR sherlock OR dragnet OR crime OR \"boston blackie\"",
+        "minLength": 600,
+        "maxLength": 3600,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      },
+      {
+        "id": "gameshow",
+        "number": 4,
+        "name": "Game & Variety",
+        "color": "0x7A7A52FF",
+        "collections": [
+          "classic_tv"
+        ],
+        "query": "\"you bet your life\" OR \"game show\" OR quiz OR variety OR \"cavalcade of stars\"",
+        "minLength": 600,
+        "maxLength": 3600,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      },
+      {
+        "id": "cartoons",
+        "number": 5,
+        "name": "Cartoon Matinee",
+        "color": "0xD9822BFF",
+        "collections": [
+          "classic_cartoons",
+          "animationandcartoons"
+        ],
+        "query": "cartoon OR animation OR popeye OR fleischer OR \"looney\"",
+        "minLength": 240,
+        "maxLength": 2400,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      },
+      {
+        "id": "scifi",
+        "number": 6,
+        "name": "Sci-Fi Serials",
+        "color": "0x5E8C8AFF",
+        "collections": [
+          "classic_tv",
+          "feature_films",
+          "serials"
+        ],
+        "query": "\"science fiction\" OR \"flash gordon\" OR \"space patrol\" OR \"captain video\" OR rocket OR \"outer space\"",
+        "minLength": 600,
+        "maxLength": 6000,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      },
+      {
+        "id": "noir",
+        "number": 7,
+        "name": "Film Noir",
+        "color": "0x3A3A3AFF",
+        "collections": [
+          "feature_films",
+          "film_noir"
+        ],
+        "query": "\"film noir\" OR noir",
+        "minLength": 3000,
+        "maxLength": 7800,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      },
+      {
+        "id": "creature",
+        "number": 8,
+        "name": "Creature Features",
+        "color": "0x6E3B5EFF",
+        "collections": [
+          "feature_films",
+          "SciFi_Horror"
+        ],
+        "query": "horror OR monster OR creature OR zombie OR vampire",
+        "minLength": 3000,
+        "maxLength": 7800,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      },
+      {
+        "id": "commercials",
+        "number": 9,
+        "name": "Retro Commercials",
+        "color": "0xA8543AFF",
+        "collections": [
+          "classic_tv_commercials"
+        ],
+        "query": "commercial OR commercials OR ads",
+        "minLength": 20,
+        "maxLength": 3600,
+        "items": 40,
+        "perShow": 25,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      },
+      {
+        "id": "educational",
+        "number": 10,
+        "name": "Educational Films",
+        "color": "0x8A7F5AFF",
+        "collections": [
+          "prelinger"
+        ],
+        "query": "educational OR \"social guidance\" OR science OR safety OR industrial",
+        "minLength": 420,
+        "maxLength": 3000,
+        "enabled": true,
+        "pin": [],
+        "exclude": []
+      }
+    ]
+  }
+}

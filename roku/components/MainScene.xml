@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Layout: 1/5 side navigation (256px) | 4/5 content (1024px) at 1280x720 -->
+<component name="MainScene" extends="Scene">
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="MainScene.brs"/>
+  <children>
+    <Rectangle id="bg" width="1280" height="720" color="0x1E1B17FF"/>
+    <Group id="shell" visible="false">
+      <Group id="content" translation="[256,0]">
+        <HomeView id="home"/>
+        <DiscoverView id="discover" visible="false"/>
+        <LiveView id="live" visible="false"/>
+        <RetroView id="retro" visible="false"/>
+        <MusicView id="music" visible="false"/>
+        <SettingsView id="settings" visible="false"/>
+      </Group>
+      <SideNav id="nav"/>
+    </Group>
+    <Group id="overlay"/>
+    <SplashIntro id="splash"/>
+  </children>
+</component>
