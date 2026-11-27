@@ -1,17 +1,30 @@
-# Large media and installers (kept on disk, not in git)
+# --- Media: only the project's own assets are versioned -------------------------------
+# Full-length episodes, film clips and the simulator installer stay local
+# (copyrighted, and far over GitHub's 100 MB file limit).
 Sample Videos/
-cdn/media/
 *.dmg
+cdn/media/videos/
+# Subtitles ripped from commercial releases
+cdn/media/subtitles/
+# Third-party commercials (and their scrub sprites); the generated nexus-ad-* spots are kept
+cdn/media/ads/*
+!cdn/media/ads/nexus-ad-*.mp4
+!cdn/media/ads/sprites/
+cdn/media/ads/sprites/*
+!cdn/media/ads/sprites/nexus-ad-*/
 
-# Build outputs
+# --- Build outputs ---------------------------------------------------------------------
 dist/
 tools/build/
 
-# CDN runtime data (caches, viewer state, settings incl. contact email); seed.json is the clean starting point
-cdn/data/*
-!cdn/data/seed.json
+# --- CDN runtime data ------------------------------------------------------------------
+# db.json holds settings incl. the Wikimedia contact email; viewers.json holds viewer history;
+# trick/ holds frames captured from the episodes. Caches, covers and seed.json are versioned.
+cdn/data/db.json
+cdn/data/viewers.json
+cdn/data/trick/
 
-# Python / macOS
+# --- Python / macOS --------------------------------------------------------------------
 __pycache__/
 *.pyc
 .DS_Store
