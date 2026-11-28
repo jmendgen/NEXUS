@@ -1,4 +1,4 @@
-# NEXUS — Roku VOD channel + local CDN with dynamic ad insertion
+# NEXUS — Roku VOD channel + local CDN with dynamic ad insertion and agentic title recommendation.
 
 ```
 roku/            BrightScript / SceneGraph channel source (1280x720 UI, plays 1080p)
