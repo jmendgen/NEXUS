@@ -58,6 +58,30 @@
   .preview{display:flex;gap:12px;margin-top:8px} .preview img{max-height:120px;background:#000}
   video{max-width:100%;max-height:220px;background:#000}
   code{background:var(--bg);padding:2px 6px}
+  .dev{background:var(--panel);border:1px solid var(--line);padding:16px 18px;margin-bottom:14px}
+  .dev header{all:unset;display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;margin-bottom:12px}
+  .dev header b{font-size:17px} .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted)} .dot.on{background:#7fae5a}
+  .mk{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}
+  .mk div{background:var(--surface);padding:8px 10px;border-left:3px solid var(--blue)} .mk div.bad{border-left-color:var(--red)} .mk div.good{border-left-color:#7fae5a}
+  .mk span{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)} .mk b{font-size:16px;font-weight:600} .mk small{display:block;color:var(--muted);font-size:11px}
+  .devcols{display:grid;grid-template-columns:1.2fr 1fr;gap:14px} .devcols table td{padding:4px 6px;font-size:12px} .devcols table th{padding:4px 6px;font-size:10px}
+  .ev{font-size:12px;padding:3px 0;border-bottom:1px solid var(--line)} .ev i{font-style:normal;color:var(--muted);margin-right:8px}
+  .tip{color:#e0a27a;font-size:12px;margin:3px 0}
+  .lab{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--red);padding:16px 18px;margin-bottom:16px}
+  .labhead{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:10px}
+  #labToggle.on{background:var(--red);color:var(--text);border-color:var(--red)}
+  .labrow{display:flex;flex-wrap:wrap;gap:22px} .labcol{width:260px}
+  .labval b{font-size:34px;font-weight:600;margin-right:10px} .lab.off .labval b{color:var(--muted)}
+  #labSlider{width:100%;accent-color:var(--red);margin:6px 0 0;padding:0;border:0;background:none}
+  .ticks{position:relative;height:40px;font-size:10px;color:var(--muted)}
+  .ticks span{position:absolute;white-space:nowrap;border-left:1px solid var(--muted);padding-left:4px;line-height:14px;height:14px}
+  .ticks span.scale{top:0}
+  .ticks span.lvl{top:20px;color:var(--ochre);border-color:var(--ochre);font-weight:600}
+  .ticks span.lvl.typ{opacity:.55;font-style:italic}
+  .presets{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0} .presets .btn{padding:5px 10px;font-size:11px}
+  .stair{display:grid;grid-template-columns:1fr 1fr;gap:0 10px} .stair label{margin-top:6px} .stair input{padding:5px 8px}
+  #labLive div{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:4px 0;font-size:13px} #labLive span{color:var(--muted)}
+  .legend{font-size:11px;color:var(--muted)} .legend em{font-style:normal;display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px 0 10px}
   .hidden{display:none}
 </style>
 </head>
@@ -247,6 +271,48 @@
 
 <!-- MONITOR (live) -->
 <section id="tab-monitor" class="hidden">
+  <div class="lab">
+    <div class="labhead">
+      <h2 style="margin:0">Network lab · bandwidth limit</h2>
+      <button id="labToggle" class="btn ghost" onclick="labSet({enabled: !LAB.enabled})">Off</button>
+      <select id="labTarget" style="width:auto;min-width:220px" onchange="labSet({target: this.value})"></select>
+      <span class="muted" id="labState"></span>
+    </div>
+    <div class="labrow">
+      <div style="flex:1;min-width:320px">
+        <div class="labval"><b id="labVal">–</b><span class="muted" id="labSub"></span></div>
+        <input id="labSlider" type="range" min="0" max="1000" value="600" oninput="labSlide(this.value)">
+        <div id="labTicks" class="ticks"></div>
+        <div class="presets">
+          <button class="btn ghost" onclick="labPreset(30000)">Good 5 GHz · 30</button>
+          <button class="btn ghost" onclick="labPreset(12000)">Average · 12</button>
+          <button class="btn ghost" onclick="labPreset(6000)">Weak 2.4 GHz · 6</button>
+          <button class="btn ghost" onclick="labPreset(3000)">Far room · 3</button>
+          <button class="btn ghost" onclick="labPreset(1200)">Very poor · 1.2</button>
+        </div>
+        <label>Extra latency per request <span id="labLatVal" class="muted"></span></label>
+        <input id="labLat" type="range" min="0" max="300" step="10" value="0" oninput="$('labLatVal').textContent = this.value + ' ms'" onchange="labSet({latencyMs: +this.value})">
+      </div>
+      <div class="labcol">
+        <h2>Staircase test</h2>
+        <div class="stair">
+          <label>From (Mb/s)<input id="rFrom" type="number" step="0.5" value="20"></label>
+          <label>Down to<input id="rTo" type="number" step="0.1" value="0.8"></label>
+          <label>Step −%<input id="rPct" type="number" value="15"></label>
+          <label>Every (s)<input id="rSec" type="number" value="30"></label>
+        </div>
+        <label style="text-transform:none;letter-spacing:0;font-size:13px"><input id="rUp" type="checkbox" checked style="width:auto"> then climb back up</label>
+        <div style="margin-top:8px"><button class="btn" id="rStart" onclick="labRamp()">Start</button>
+          <button class="btn ghost" onclick="labRamp(true)">Stop</button></div>
+        <p class="muted" id="rState" style="margin:8px 0 0"></p>
+      </div>
+      <div class="labcol" id="labLive"></div>
+    </div>
+    <h2 style="margin-top:14px">Level switches</h2>
+    <table><thead><tr><th>Time</th><th>TV</th><th>Switch</th><th>Limit then</th><th>After limit change</th><th>Wi-Fi speed</th><th>Buffer</th><th>Stalls</th></tr></thead>
+      <tbody id="labLog"><tr><td colspan="8" class="muted">No switches yet. Set a limit while a TV plays an HLS title.</td></tr></tbody></table>
+    <p class="muted" style="margin:8px 0 0">"Fetching" is the player's decision (it starts downloading another level); "Playing" follows when that level reaches the screen. The limit applies to everything the CDN sends that TV (video, audio, ads), shared across its connections; artwork is never limited.</p>
+  </div>
   <div class="kpis">
     <div class="kpi"><span>CDN throughput now</span><b id="kBps">–</b></div>
     <div class="kpi"><span>Active streams</span><b id="kAct">–</b></div>
@@ -255,13 +321,15 @@
     <div class="kpi"><span>Ad impressions (last min)</span><b id="kImp">–</b></div>
   </div>
   <div class="grid2">
-    <div class="card"><h2>Throughput · last 3 minutes</h2><canvas id="cThr" height="180"></canvas></div>
-    <div class="card"><h2>Ad impressions per minute · last 30 minutes</h2><canvas id="cImp" height="180"></canvas></div>
+    <div class="card"><h2>Throughput · last minute</h2><canvas id="cThr" height="90" style="width:100%;height:90px"></canvas></div>
+    <div class="card"><h2>Ad impressions per minute · last 10 minutes</h2><canvas id="cImp" height="90" style="width:100%;height:90px"></canvas></div>
   </div>
   <div class="grid2">
     <div class="card"><h2>Active streams</h2><table><thead><tr><th>Device</th><th>Title</th><th>Type</th><th>Rate</th><th>Sent</th><th>For</th></tr></thead><tbody id="tAct"></tbody></table></div>
     <div class="card"><h2>Bytes served per title</h2><table><tbody id="tTitles"></tbody></table></div>
   </div>
+  <h2 style="margin-top:26px">Wi-Fi playback · per TV</h2>
+  <div id="wifiDevs"><p class="muted">No player has reported yet. Start something on a TV; NEXUS players report every 5 seconds.</p></div>
   <p class="muted" style="margin-top:10px">Updates every second. Counts every byte the CDN sends for video, audio, ads and the live relays (artwork excluded). Players fetch in bursts, so a stream stays listed for 12 s after its last request.</p>
 </section>
 
@@ -503,7 +571,9 @@ async function uploadInto(input, kind, field, isVideo) {
       if (d) { $('t_durationSeconds').value = Math.round(d); $('t_runtime').value = Math.max(1, Math.round(d / 60)); }
       applyMovieProbe(r);
     }
-    toast('Uploaded ' + r.path + ' — remember to Save');
+    if (r.converted) toast(r.converted + ' (' + r.path + ') — remember to Save');
+    else if (kind === 'image' && (r.warnings || []).length) alert('Image note\n\n' + r.warnings.join('\n'));
+    else toast('Uploaded ' + r.path + ' — remember to Save');
   } catch (e) { toast('Upload failed: ' + e.message); }
 }
 const stripSub = t => ({label: t.label, language: t.language, file: t.file});
@@ -685,25 +755,26 @@ function canvasCtx(id) {
 }
 function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
 function drawThroughput(series) {
-  const [g, w, h] = canvasCtx('cThr'); const pad = 34;
-  const pts = series.slice(-180), max = Math.max(1e6, ...pts) * 1.15;
-  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '11px Futura, sans-serif';
-  for (let i = 0; i <= 3; i++) { const y = h - 18 - (h - 30) * i / 3; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(fmtBps(max * i / 3).replace(' ', ''), 0, y + 4); }
+  const [g, w, h] = canvasCtx('cThr'); const pad = 40, N = 60;     // last minute, one point per second
+  const pts = series.slice(-N), max = Math.max(1e6, ...pts) * 1.15;
+  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '10px Futura, sans-serif';
+  for (let i = 0; i <= 2; i++) { const y = h - 16 - (h - 26) * i / 2; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(fmtBps(max * i / 2).replace(' ', ''), 0, y + 4); }
   if (!pts.length) return;
-  const x = i => pad + (w - pad) * i / Math.max(1, 179 ), y = v => h - 18 - (h - 30) * v / max;
-  const off = 180 - pts.length;
-  g.beginPath(); g.moveTo(x(off), h - 18); pts.forEach((v, i) => g.lineTo(x(off + i), y(v))); g.lineTo(x(off + pts.length - 1), h - 18); g.closePath();
+  const x = i => pad + (w - pad) * i / (N - 1), y = v => h - 16 - (h - 26) * v / max;
+  const off = N - pts.length;
+  g.beginPath(); g.moveTo(x(off), h - 16); pts.forEach((v, i) => g.lineTo(x(off + i), y(v))); g.lineTo(x(off + pts.length - 1), h - 16); g.closePath();
   g.fillStyle = 'rgba(200,164,92,.18)'; g.fill();
   g.beginPath(); pts.forEach((v, i) => i ? g.lineTo(x(off + i), y(v)) : g.moveTo(x(off + i), y(v))); g.strokeStyle = css('--ochre'); g.lineWidth = 2; g.stroke();
-  g.fillStyle = css('--muted'); g.fillText('-3 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
+  g.fillStyle = css('--muted'); g.fillText('-1 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
 }
-function drawImpressions(per) {
+function drawImpressions(all) {
+  const per = all.slice(-10);                       // last 10 minutes
   const [g, w, h] = canvasCtx('cImp'); const pad = 24, max = Math.max(4, ...per);
-  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '11px Futura, sans-serif';
-  for (let i = 0; i <= 2; i++) { const y = h - 18 - (h - 30) * i / 2; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(Math.round(max * i / 2), 0, y + 4); }
+  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '10px Futura, sans-serif';
+  for (let i = 0; i <= 2; i++) { const y = h - 16 - (h - 26) * i / 2; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(Math.round(max * i / 2), 0, y + 4); }
   const bw = (w - pad) / per.length;
-  per.forEach((v, i) => { const bh = (h - 30) * v / max; g.fillStyle = i === per.length - 1 ? css('--red') : css('--blue'); g.fillRect(pad + i * bw + 2, h - 18 - bh, bw - 4, bh); });
-  g.fillStyle = css('--muted'); g.fillText('-30 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
+  per.forEach((v, i) => { const bh = (h - 26) * v / max; g.fillStyle = i === per.length - 1 ? css('--red') : css('--blue'); g.fillRect(pad + i * bw + 4, h - 16 - bh, bw - 8, bh); });
+  g.fillStyle = css('--muted'); g.fillText('-10 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
 }
 async function pollMonitor() {
   let d; try { d = await api('GET', '/api/admin/live-stats'); } catch (e) { return; }
@@ -712,8 +783,145 @@ async function pollMonitor() {
   drawThroughput(d.series); drawImpressions(d.impressionsPerMinute);
   $('tAct').innerHTML = d.active.length ? d.active.map(a => `<tr><td>${esc(a.client)}</td><td>${esc(a.title)}</td><td><span class="pill">${a.kind}</span></td><td>${fmtBps(a.bps)}</td><td>${fmtBytes(a.bytes)}</td><td>${fmtDur(d.now - a.since)}</td></tr>`).join('')
     : '<tr><td colspan="6" class="muted">Nothing streaming right now.</td></tr>';
+  renderWifi(d.devices);
+  renderLab(d.lab, d.devices || []);
   $('tTitles').innerHTML = d.perTitle.map(([t, b]) => `<tr><td>${esc(t)}</td><td style="text-align:right">${fmtBytes(b)}</td></tr>`).join('') || '<tr><td class="muted">No traffic yet.</td></tr>';
 }
+// ---------- Wi-Fi playback (player telemetry + ping + ECP)
+const fmtAgo = t => { const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s < 60 ? s + ' s ago' : Math.floor(s / 60) + ' min ago'; };
+const mb = b => b ? (b / 1e6).toFixed(1) + ' Mb/s' : '–';
+function renderWifi(devs) {
+  if (!devs || !devs.length) return;
+  $('wifiDevs').innerHTML = devs.map((d, i) => {
+    const w = d.wifi, p = d.ping, buf = d.bufferAhead;
+    const sig = [w.quality, w.signal != null && w.signal !== '' ? w.signal + (String(w.signal).includes('dB') ? '' : ' dBm') : ''].filter(Boolean).join(' · ');
+    const wifiCls = w.band === '2.4 GHz' && w.supports5G ? 'bad' : w.band === '5 GHz' ? 'good' : '';
+    const pingCls = p.loss > 0 || p.avg > 40 ? 'bad' : p.avg != null ? 'good' : '';
+    const speedCls = d.segKbpsMedian && d.levelBps && d.segKbpsMedian * 1000 < d.levelBps * 1.2 ? 'bad' : d.segKbpsMedian ? 'good' : '';
+    const bufCls = buf >= 0 && buf < 6 && d.state === 'playing' ? 'bad' : buf >= 12 ? 'good' : '';
+    return `<div class="dev">
+      <header><span class="dot ${d.online ? 'on' : ''}"></span><b>${esc(d.name)}</b>
+        <span class="muted">${esc(d.model)}${d.os ? ' · Roku OS ' + esc(d.os) : ''} · ${esc(d.ip)}${d.simulator ? ' · simulator' : ''}</span>
+        <span class="muted" style="margin-left:auto">${d.online ? esc(d.state || 'idle') + (d.title ? ' · <span style="color:var(--text)">' + esc(d.title) + '</span>' : '') + (d.duration ? ' · ' + fmtDur(d.position) + ' / ' + fmtDur(d.duration) : '') : 'last report ' + fmtAgo(d.seen)}</span></header>
+      <div class="mk">
+        <div class="${wifiCls}"><span>Wi-Fi</span><b>${esc(w.ssid || '–')}</b><small>${[w.band, w.protocol, sig, w.linkMbps ? 'link ' + w.linkMbps + ' Mb/s' : ''].filter(Boolean).map(esc).join(' · ') || esc(w.type || 'connection details pending')}${w.supports5G ? ' · 5 GHz capable' : ''}</small></div>
+        <div class="${pingCls}"><span>Ping to TV</span><b>${p.avg != null ? p.avg + ' ms' : '–'}</b><small>${p.n ? 'max ' + (p.max ?? '–') + ' ms · jitter ' + (p.jitter ?? '–') + ' ms · loss ' + p.loss + '%' : 'measuring'}</small></div>
+        <div class="${speedCls}"><span>Wi-Fi speed (segments)</span><b>${d.segKbpsMedian ? (d.segKbpsMedian / 1000).toFixed(1) + ' Mb/s' : '–'}</b><small>${d.segKbpsMin ? 'slowest ' + (d.segKbpsMin / 1000).toFixed(1) + ' Mb/s · ' : ''}${d.realtime != null ? 'download ' + d.realtime + '× realtime' : 'HLS only'}</small></div>
+        <div><span>TV measured</span><b>${mb(d.measuredBps)}</b><small>CDN sending ${mb(d.cdnBps)}</small></div>
+        <div><span>Level playing</span><b>${d.height ? d.height + 'p' : (d.format || '–').toUpperCase()}</b><small>${d.levelBps ? mb(d.levelBps) + ' · ' : ''}${d.switches} switch${d.switches === 1 ? '' : 'es'}</small></div>
+        <div class="${bufCls}"><span>Buffer ahead</span><b>${buf >= 0 ? buf.toFixed(1) + ' s' : d.bufferPct != null ? d.bufferPct + '%' : '–'}</b><small>${buf >= 0 ? (d.bufferEstimated ? 'single file · CDN estimate' : 'downloaded past the playhead') : d.format === 'hls' ? 'waiting for segments' : 'single file: not reported'}</small></div>
+        <div class="${d.rebuffers ? 'bad' : 'good'}"><span>Stalls</span><b>${d.rebuffers}</b><small>${(d.stallMs / 1000).toFixed(1)} s waiting${d.ttffMs >= 0 ? ' · start-up ' + (d.ttffMs / 1000).toFixed(1) + ' s' : ''}</small></div>
+      </div>
+      ${d.advice.length ? d.advice.map(t => `<div class="tip">⚠ ${esc(t)}</div>`).join('') : ''}
+      <div class="devcols" style="margin-top:10px">
+        <div><div class="legend">Last 10 min<em style="background:var(--ochre)"></em>TV measured<em style="background:var(--red)"></em>level bit rate<em style="background:var(--blue)"></em>buffer ahead (s, right)<em style="background:#e8dfcf"></em>lab limit</div>
+          <canvas id="cw${i}" height="170" style="width:100%"></canvas></div>
+        <div>
+          <table><thead><tr><th>Segment</th><th>Level</th><th>Size</th><th>Time</th><th>Speed</th><th>×RT</th></tr></thead><tbody>${d.segments.length ? d.segments.slice(0, 8).map(s =>
+            `<tr><td>${Math.round(s.start / 6) + 1}</td><td>${s.audio ? 'audio' : s.height ? s.height + 'p' : '–'}</td><td>${fmtBytes(s.bytes)}</td><td>${(s.ms / 1000).toFixed(2)} s</td><td>${(s.kbps / 1000).toFixed(1)} Mb/s</td><td${s.realtime > 0.8 ? ' class="warn"' : ''}>${s.realtime}</td></tr>`).join('')
+            : '<tr><td colspan="6" class="muted">No HLS segments in the last 2 minutes.</td></tr>'}</tbody></table>
+          <div style="margin-top:8px">${d.events.map(e => `<div class="ev"><i>${new Date(e.t * 1000).toLocaleTimeString()}</i>${esc(e.text)}</div>`).join('')}</div>
+        </div>
+      </div></div>`;
+  }).join('');
+  devs.forEach((d, i) => drawWifi('cw' + i, d.history));
+}
+function drawWifi(id, hist) {
+  const [g, w, h] = canvasCtx(id); const pad = 40, padR = 30, now = Date.now() / 1000, span = 600;
+  const max = Math.max(2e6, ...hist.map(s => Math.max(s.m, s.l, (s.x || 0) * 1000))) * 1.15, bmax = Math.max(30, ...hist.map(s => s.b)) * 1.1;
+  const x = t => pad + (w - pad - padR) * (1 - (now - t) / span), y = v => h - 16 - (h - 26) * v / max, yb = v => h - 16 - (h - 26) * v / bmax;
+  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '10px Futura, sans-serif';
+  for (let k = 0; k <= 3; k++) { const yy = h - 16 - (h - 26) * k / 3; g.beginPath(); g.moveTo(pad, yy); g.lineTo(w - padR, yy); g.stroke();
+    g.fillText(fmtBps(max * k / 3).replace(' ', ''), 0, yy + 3); g.fillText(Math.round(bmax * k / 3) + 's', w - padR + 4, yy + 3); }
+  g.fillText('-10 min', pad, h - 2); g.fillText('now', w - padR - 20, h - 2);
+  const pts = hist.filter(s => now - s.t <= span); if (pts.length < 2) return;
+  const line = (sel, ys, col, wd, fill) => { const p = pts.filter(s => sel(s) >= 0 && (sel(s) > 0 || fill)); if (p.length < 2) return;
+    g.beginPath(); p.forEach((s, k) => k ? g.lineTo(x(s.t), ys(sel(s))) : g.moveTo(x(s.t), ys(sel(s))));
+    if (fill) { g.lineTo(x(p[p.length - 1].t), h - 16); g.lineTo(x(p[0].t), h - 16); g.closePath(); g.fillStyle = fill; g.fill(); }
+    else { g.strokeStyle = col; g.lineWidth = wd; g.stroke(); } };
+  line(s => s.b, yb, null, 0, 'rgba(70,99,127,.35)');
+  line(s => s.l, y, css('--red'), 2);
+  line(s => s.m, y, css('--ochre'), 2);
+  g.setLineDash([5, 4]); line(s => (s.x || 0) * 1000, y, '#e8dfcf', 1.5); g.setLineDash([]);
+}
+
+// ---------- Network lab (cdn/shaper.py)
+let LAB = {enabled: false, kbps: 8000, target: '*'}, labTouched = 0, labTimer = null;
+const LMIN = 300, LMAX = 50000;
+const pos2k = p => Math.round(LMIN * Math.pow(LMAX / LMIN, p / 1000));
+const k2pos = k => Math.round(1000 * Math.log(Math.max(LMIN, Math.min(LMAX, k)) / LMIN) / Math.log(LMAX / LMIN));
+const mbs = k => k >= 1000 ? (k / 1000).toFixed(k >= 10000 ? 0 : 1) + ' Mb/s' : k + ' kb/s';
+async function labSet(patch) {
+  try { LAB = await api('PUT', '/api/admin/shaper', patch); } catch (e) { toast('Network lab: ' + e.message); }
+  labTouched = Date.now(); paintLab();
+}
+function labSlide(v) {
+  const k = pos2k(+v); $('labVal').textContent = mbs(k); labTouched = Date.now();
+  clearTimeout(labTimer); labTimer = setTimeout(() => labSet({kbps: k, enabled: true}), 200);
+}
+function labPreset(k) { $('labSlider').value = k2pos(k); labSet({kbps: k, enabled: true}); }
+async function labRamp(stop) {
+  const body = stop ? {stop: true} : {fromKbps: Math.round(+$('rFrom').value * 1000), toKbps: Math.round(+$('rTo').value * 1000),
+    stepPct: +$('rPct').value, stepSec: +$('rSec').value, upAgain: $('rUp').checked, target: $('labTarget').value};
+  LAB = await api('POST', '/api/admin/shaper/ramp', body); labTouched = 0; paintLab();
+}
+function paintLab() {
+  $('labToggle').textContent = LAB.enabled ? 'Limit on' : 'Off'; $('labToggle').classList.toggle('on', LAB.enabled);
+  document.querySelector('.lab').classList.toggle('off', !LAB.enabled);
+  if (Date.now() - labTouched > 1500 || LAB.ramp) { $('labSlider').value = k2pos(LAB.kbps); $('labVal').textContent = mbs(LAB.kbps); }
+  $('labSub').textContent = LAB.enabled ? (LAB.target === '*' ? 'to every TV' : 'to ' + LAB.target) + (LAB.latencyMs ? ' · +' + LAB.latencyMs + ' ms' : '') : 'not limiting (drag the slider or pick a preset to start)';
+  if (document.activeElement !== $('labLat')) { $('labLat').value = LAB.latencyMs || 0; $('labLatVal').textContent = (LAB.latencyMs || 0) + ' ms'; }
+  const r = LAB.ramp;
+  $('rState').textContent = r ? `Running: step ${r.steps}, going ${r.direction}, next step in ${Math.max(0, Math.round(r.next - Date.now() / 1000))} s` : '';
+  $('rStart').textContent = r ? 'Restart' : 'Start';
+}
+function renderLab(lab, devs) {
+  if (!lab) return;
+  LAB = lab; paintLab();
+  const sel = $('labTarget'), want = ['*', ...devs.map(d => d.ip)];
+  const extra = lab.target && !want.includes(lab.target) ? lab.target : null;   // set, but that TV hasn't reported yet
+  if (extra) want.push(extra);
+  if ([...sel.options].map(o => o.value).join() !== want.join()) {
+    sel.innerHTML = '<option value="*">All TVs</option>' + devs.map(d => `<option value="${esc(d.ip)}">${esc(d.name)} · ${esc(d.ip)}</option>`).join('')
+      + (extra ? `<option value="${esc(extra)}">${esc(extra)} (not reporting)</option>` : '');
+  }
+  if (document.activeElement !== sel) sel.value = want.includes(lab.target) ? lab.target : '*';
+  // the TV under test: the selected one, else the first that is playing
+  const dev = devs.find(d => d.ip === lab.target) || devs.find(d => d.online && d.state === 'playing') || devs[0];
+  // row 1: the Mb/s scale; row 2: the levels of the title this TV plays (peak bandwidth from the playlist)
+  const ticks = [1000, 3000, 10000, 30000].map(k => `<span class="scale" style="left:${k2pos(k) / 10}%">${mbs(k)}</span>`);
+  // the levels of what the TV plays (or played last); with none known, the typical NEXUS ladder (16:9, 6 s segments)
+  const known = (dev && dev.ladder && dev.ladder.length) ? dev.ladder : null;
+  const ladder = known || [{height: 1080, bandwidth: 8.0e6}, {height: 720, bandwidth: 4.9e6}, {height: 480, bandwidth: 2.3e6}, {height: 360, bandwidth: 1.3e6}];
+  const src = known ? (dev.ladderTitle ? 'last played: ' + dev.ladderTitle : 'now playing') : 'typical ladder: play an HLS title for its exact levels';
+  ladder.forEach(l => ticks.push(`<span class="lvl${known ? '' : ' typ'}" style="left:${k2pos(l.bandwidth / 1000) / 10}%" title="${l.height}p needs about ${(l.bandwidth / 1e6).toFixed(1)} Mb/s at its peak (${esc(src)})">${l.height}p ${(l.bandwidth / 1e6).toFixed(1)}</span>`));
+  const tk = ticks.join('');
+  if ($('labTicks').dataset.html !== tk) {           // only redraw when the ticks change (polled every second)
+    $('labTicks').dataset.html = tk; $('labTicks').innerHTML = tk;
+    let lastRight = -1e9, rows = 1;
+    [...$('labTicks').querySelectorAll('.lvl')].sort((a, b) => a.offsetLeft - b.offsetLeft).forEach(el => {
+      if (el.offsetLeft < lastRight + 6) { el.style.top = '36px'; rows = 2; lastRight = -1e9; }   // collides: next row
+      else lastRight = el.offsetLeft + el.offsetWidth;
+    });
+    $('labTicks').style.height = rows > 1 ? '56px' : '40px';
+  }
+  const fetching = dev && {height: dev.fetchingHeight};
+  $('labLive').innerHTML = dev ? `<h2>${esc(dev.name)}</h2>
+    <div><span>State</span>${esc(dev.online ? dev.state : 'offline')}</div>
+    <div><span>Playing</span>${dev.height ? dev.height + 'p' : (dev.format || '–').toUpperCase()}</div>
+    <div><span>Fetching</span>${fetching && fetching.height ? fetching.height + 'p' : '–'}</div>
+    <div><span>Wi-Fi speed (segments)</span>${dev.segKbpsMedian ? (dev.segKbpsMedian / 1000).toFixed(1) + ' Mb/s' : '–'}</div>
+    <div><span>TV measured</span>${dev.measuredBps ? (dev.measuredBps / 1e6).toFixed(1) + ' Mb/s' : '–'}</div>
+    <div><span>Buffer ahead</span>${dev.bufferAhead >= 0 ? dev.bufferAhead.toFixed(1) + ' s' : '–'}</div>
+    <div><span>Stalls</span>${dev.rebuffers} (${(dev.stallMs / 1000).toFixed(1)} s)</div>` : '<p class="muted">No TV has reported yet.</p>';
+  $('labLog').innerHTML = lab.switches.length ? lab.switches.slice(0, 10).map(w => `<tr>
+      <td>${new Date(w.t * 1000).toLocaleTimeString()}</td><td>${esc(w.device)}</td>
+      <td><span class="pill">${w.what}</span> ${w.from}p ${w.direction === 'down' ? '↘' : '↗'} ${w.to}p</td>
+      <td>${w.limitKbps ? mbs(w.limitKbps) : 'none'}</td><td>${w.afterChange != null ? w.afterChange + ' s' : '–'}</td>
+      <td>${w.wifiKbps ? (w.wifiKbps / 1000).toFixed(1) + ' Mb/s' : '–'}</td><td>${w.bufferAhead >= 0 ? w.bufferAhead + ' s' : '–'}</td><td>${w.rebuffers}</td></tr>`).join('')
+    : '<tr><td colspan="8" class="muted">No switches yet. Set a limit while a TV plays an HLS title.</td></tr>';
+}
+
 function startMonitor() { stopMonitor(); pollMonitor(); monTimer = setInterval(pollMonitor, 1000); }
 function stopMonitor() { if (monTimer) clearInterval(monTimer); monTimer = null; }
 

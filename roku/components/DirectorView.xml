@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Discover > Director: complete filmography (Wikidata + Wikipedia covers via the NEXUS CDN) on the
      left, the focused title with its "Where to watch" services on the right. Picking a service plays
-     a DEMO hand-off screen (no real deep link); a NEXUS match opens the title's own details page. -->
+     a hand-off screen (the CDN sends Roku ECP launch / search / install to this Roku); a NEXUS match opens the title's own details page. -->
 <component name="DirectorView" extends="Group">
   <interface>
     <field id="director" type="string" onChange="onDirector"/>
+    <!-- "director" or "actor": which filmography endpoint to use -->
+    <field id="role" type="string" value="director"/>
     <field id="selected" type="assocarray" alwaysNotify="true"/>
     <field id="count" type="string"/>
     <function name="focusIn"/>
@@ -37,16 +39,16 @@
       <Group id="services" translation="[0,264]"/>
       <Label id="svcHint" translation="[0,454]" width="336" color="0x6F6657FF"/>
     </Group>
-    <!-- demo hand-off screen -->
+    <!-- hand-off screen -->
     <Group id="launch" visible="false">
       <Rectangle translation="[-256,-190]" width="1280" height="720" color="0x1E1B17F2"/>
       <Rectangle id="lBand" translation="[112,70]" width="800" height="360" color="0xB1060FFF"/>
       <Rectangle translation="[112,70]" width="800" height="6" color="0xC8A45CFF"/>
       <Poster id="lPoster" translation="[148,110]" width="160" height="240" loadDisplayMode="scaleToZoom"/>
-      <Label id="lKicker" translation="[340,112]" width="540" color="0xE8DFCFCC" text="DEMO HAND-OFF"/>
+      <Label id="lKicker" translation="[340,112]" width="540" color="0xE8DFCFCC" text="HAND-OFF"/>
       <Label id="lTitle" translation="[340,138]" width="540" wrap="true" maxLines="2" color="0xFFFFFFFF"/>
-      <Label id="lSub" translation="[340,214]" width="540" color="0xE8DFCFFF"/>
-      <Label id="lLink" translation="[340,252]" width="540" wrap="true" maxLines="3" color="0xE8DFCFBB"/>
+      <Label id="lSub" translation="[340,206]" width="540" wrap="true" maxLines="2" color="0xE8DFCFFF"/>
+      <Label id="lLink" translation="[340,264]" width="540" wrap="true" maxLines="3" color="0xE8DFCFBB"/>
       <Rectangle id="lBarBg" translation="[340,340]" width="540" height="4" color="0x00000055"/>
       <Rectangle id="lBar" translation="[340,340]" width="0" height="4" color="0xFFFFFFFF"/>
       <Label id="lHint" translation="[112,446]" width="800" horizAlign="center" color="0xA39883FF" text="OK  OR  BACK  RETURNS TO THE FILMOGRAPHY"/>

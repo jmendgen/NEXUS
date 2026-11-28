@@ -4,13 +4,18 @@
 <component name="RetroView" extends="Group">
   <interface>
     <field id="selected" type="assocarray" alwaysNotify="true"/>
+    <!-- the same guide drives Retro TV and News TV -->
+    <field id="api" type="string" value="/api/fast"/>
+    <field id="section" type="string" value="Retro TV"/>
+    <field id="subtitle" type="string" value="FREE CLASSIC CHANNELS  ·  PUBLIC DOMAIN  ·  INTERNET ARCHIVE"/>
+    <field id="accent" type="string" value="0xD9822BFF"/>
     <function name="focusIn"/>
     <function name="onShow"/>
   </interface>
   <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
   <script type="text/brightscript" uri="RetroView.brs"/>
   <children>
-    <Rectangle translation="[40,44]" width="36" height="4" color="0xD9822BFF"/>
+    <Rectangle id="headAccent" translation="[40,44]" width="36" height="4" color="0xD9822BFF"/>
     <Label id="head" translation="[40,56]" width="500" color="0xE8DFCFFF" text="Retro TV"/>
     <Label id="sub" translation="[40,104]" width="700" color="0xA39883FF" text="FREE CLASSIC CHANNELS  ·  PUBLIC DOMAIN  ·  INTERNET ARCHIVE"/>
     <Label id="clock" translation="[684,62]" width="300" horizAlign="right" color="0xE8DFCFFF"/>

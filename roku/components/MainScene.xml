@@ -11,6 +11,9 @@
         <DiscoverView id="discover" visible="false"/>
         <LiveView id="live" visible="false"/>
         <RetroView id="retro" visible="false"/>
+        <RetroView id="news" visible="false" api="/api/news" section="News TV" accent="0x5B8DB8FF"
+          subtitle="WORLD TELEVISION  ·  10 STATIONS  ·  INTERNET ARCHIVE TV NEWS ARCHIVE"/>
+        <RadioView id="radio" visible="false"/>
         <MusicView id="music" visible="false"/>
         <SettingsView id="settings" visible="false"/>
       </Group>

@@ -4,7 +4,7 @@ sub init()
     m.shell = m.top.findNode("shell")
     m.overlay = m.top.findNode("overlay")
     m.nav = m.top.findNode("nav")
-    m.views = [m.top.findNode("home"), m.top.findNode("discover"), m.top.findNode("live"), m.top.findNode("retro"), m.top.findNode("music"), m.top.findNode("settings")]
+    m.views = [m.top.findNode("home"), m.top.findNode("discover"), m.top.findNode("live"), m.top.findNode("retro"), m.top.findNode("news"), m.top.findNode("radio"), m.top.findNode("music"), m.top.findNode("settings")]
     m.current = 0
     m.details = invalid
     m.player = invalid
@@ -57,7 +57,8 @@ sub onItemSelected(ev as Object)
     else if it.type = "music" then
         openMusic(it.show)
     else if it.type = "fast" then
-        openPlayer({ mode: "fast", channelId: it.id, channels: it.channels, index: it.index, title: AnyToStr(it.title) })
+        openPlayer({ mode: "fast", channelId: it.id, channels: it.channels, index: it.index, title: AnyToStr(it.title),
+                     api: it.api, section: it.section })
     else
         openDetails(it)
     end if

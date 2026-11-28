@@ -4,6 +4,8 @@
 Sample Videos/
 *.dmg
 cdn/media/videos/
+# Adaptive HLS ladders are made from those videos
+cdn/media/hls/
 # Subtitles ripped from commercial releases
 cdn/media/subtitles/
 # Third-party commercials (and their scrub sprites); the generated nexus-ad-* spots are kept

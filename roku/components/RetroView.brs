@@ -30,6 +30,7 @@ sub init()
 end sub
 
 sub onShow(params as Dynamic)
+    applySection()
     load()
     m.tick.control = "start"
 end sub
@@ -43,8 +44,18 @@ function serverNow() as Integer
     return NowSecs() + m.offset
 end function
 
+sub applySection()
+    ac = m.top.accent
+    m.top.findNode("head").text = m.top.section
+    m.top.findNode("sub").text = m.top.subtitle
+    m.top.findNode("headAccent").color = ac
+    m.nowLine.color = ac
+    m.top.findNode("pb").blendColor = ac
+    if m.winStart = invalid then m.status.text = "Tuning in to " + m.top.section + "…"
+end sub
+
 sub load()
-    m.task = ApiGet("/api/fast/epg", "onEpg", { hours: "2.5" })
+    m.task = ApiGet(m.top.api + "/epg", "onEpg", { hours: "2.5" })
 end sub
 
 sub onTick()
@@ -71,7 +82,7 @@ sub onEpg(ev as Object)
         if c.programs = invalid or c.programs.Count() = 0 then building = true
     end for
     m.status.visible = (m.channels.Count() = 0)
-    if m.channels.Count() = 0 then m.status.text = "No Retro TV channels are configured."
+    if m.channels.Count() = 0 then m.status.text = "No " + m.top.section + " channels are configured."
     if m.sel >= m.channels.Count() then m.sel = 0
     render()
     if building then
@@ -164,6 +175,7 @@ sub render()
             pend.height = m.rowH - 6
             pend.vertAlign = "center"
             pend.text = "Building line-up from the Internet Archive…"
+            if ch.status <> invalid and AnyToStr(ch.status.error) <> "" then pend.text = "Recording unavailable on the Internet Archive"
             pend.color = m.t.dim
             SetFont(pend, 15)
         else
@@ -194,7 +206,7 @@ sub render()
                     end if
                     SetFont(lab, 15, isNow)
                     if isSel and isNow and focused then
-                        cell.color = m.t.ochre
+                        cell.color = m.top.accent
                         lab.color = m.t.dark
                     else if isSel then
                         cell.color = m.t.surfaceHi
@@ -222,7 +234,9 @@ sub renderInfo(now as Dynamic)
     ch = m.channels[m.sel]
     m.top.findNode("infoAccent").color = AnyToStr(ch.color)
     m.top.findNode("chNum").text = Pad2(Int(AnyToNum(ch.number)))
-    m.top.findNode("chName").text = UCase(AnyToStr(ch.name))
+    nmText = UCase(AnyToStr(ch.name))
+    if AnyToStr(ch.region) <> "" then nmText = nmText + "   ·   " + UCase(AnyToStr(ch.region))
+    m.top.findNode("chName").text = nmText
     cur = invalid
     nxt = invalid
     if ch.programs <> invalid then
@@ -281,7 +295,8 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
             for each c in m.channels
                 ids.Push(c.id)
             end for
-            m.top.selected = { id: m.channels[m.sel].id, type: "fast", title: m.channels[m.sel].name, channels: ids, index: m.sel }
+            m.top.selected = { id: m.channels[m.sel].id, type: "fast", title: m.channels[m.sel].name, channels: ids, index: m.sel,
+                               api: m.top.api, section: m.top.section }
         end if
         return true
     end if

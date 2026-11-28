@@ -65,15 +65,16 @@
     <Timer id="bannerTimer" duration="6" repeat="false"/>
     <!-- Stats for nerds (UP to toggle; ✱ in Retro TV) -->
     <Group id="stats" visible="false" translation="[36,36]">
-      <Rectangle id="statsBg" width="600" height="356" color="0x0E0C0AE0"/>
-      <Rectangle width="5" height="356" color="0xC8A45CFF"/>
+      <Rectangle id="statsBg" width="600" height="376" color="0x0E0C0AE0"/>
+      <Rectangle width="5" height="376" color="0xC8A45CFF"/>
       <Label id="statsHead" translation="[22,12]" width="560" color="0xC8A45CFF" text="STATS FOR NERDS"/>
       <Label id="statsKeys" translation="[22,40]" width="150" wrap="true" color="0xA39883FF" lineSpacing="4"/>
       <Label id="statsVals" translation="[176,40]" width="410" wrap="true" color="0xE8DFCFFF" lineSpacing="4"/>
-      <Label id="sparkHead" translation="[22,282]" width="560" color="0x6F6657FF"/>
-      <Group id="spark" translation="[22,346]"/>
+      <Label id="sparkHead" translation="[22,302]" width="560" color="0x6F6657FF"/>
+      <Group id="spark" translation="[22,366]"/>
     </Group>
     <Timer id="statsTimer" duration="1" repeat="true"/>
+    <Timer id="netTimer" duration="5" repeat="true"/>
     <!-- Scrubbing: LEFT/RIGHT (or REW/FF) move a thumbnail preview, OK/PLAY jumps there, BACK cancels -->
     <Group id="scrub" visible="false">
       <Poster translation="[0,500]" width="1280" height="220" uri="pkg:/images/solid.png" loadDisplayMode="scaleToFill" blendColor="0x000000FF" opacity="0.6"/>

@@ -1,5 +1,6 @@
 sub init()
     m.rows = m.top.findNode("rows")
+    m.perRow = 6                 ' titles per line: (984 + 22) / (140 + 22)
     m.status = m.top.findNode("status")
     m.heroBg = m.top.findNode("heroBg")
     m.heroTitle = m.top.findNode("heroTitle")
@@ -126,30 +127,73 @@ sub buildRows(keepFocus as Boolean)
             ProgressRemove(pid)          ' title was removed from the CDN
         end if
     end for
+    ' the device keeps a copy of each title from when it was watched; refresh it from the current
+    ' catalogue so changed artwork / details show up (the watch progress stays as saved)
+    fresh = {}
+    for each r in m.data.rows
+        for each it in r.items
+            if it.id <> invalid then fresh[AnyToStr(it.id)] = it
+        end for
+    end for
+    if m.data.hero <> invalid and m.data.hero.id <> invalid then fresh[AnyToStr(m.data.hero.id)] = m.data.hero
+    ' rows wrap after m.perRow titles (what fits on screen) instead of scrolling off to the right
+    m.rowLabels = []
+    m.rowHeights = []
     if cw.Count() > 0 then
-        row = root.CreateChild("ContentNode")
-        row.title = "Continue Watching"
+        st = { root: root, title: "Continue Watching", id: "continue", cur: invalid, parts: 0 }
         for each p in cw
-            n = MakeItemNode(row, p.item)
+            row = rowFor(st)
+            item = p.item
+            cur = fresh[AnyToStr(item.id)]
+            if cur <> invalid then
+                upd = LightItem(cur)
+                if item.episodeId <> invalid then upd.episodeId = item.episodeId     ' keep any episode context
+                if item.episodeTitle <> invalid then upd.episodeTitle = item.episodeTitle
+                for each k in item
+                    if not upd.DoesExist(k) then upd[k] = item[k]
+                end for
+                if AnyToStr(upd.backdrop) <> AnyToStr(item.backdrop) or AnyToStr(upd.poster) <> AnyToStr(item.poster) then
+                    p.item = upd
+                    ProgressSet(AnyToStr(item.id), p)         ' save the refreshed copy
+                end if
+                item = upd
+            end if
+            n = MakeItemNode(row, item)
             d = AnyToNum(p.duration)
             if d > 0 then n.progress = AnyToNum(p.position) / d
         end for
     end if
     for each r in m.data.rows
-        row = root.CreateChild("ContentNode")
-        row.title = r.title
-        row.id = AnyToStr(r.id)
+        st = { root: root, title: AnyToStr(r.title), id: AnyToStr(r.id), cur: invalid, parts: 0 }
         for each it in r.items
+            row = rowFor(st)
             n = MakeItemNode(row, it)
             if r.agent = true then n.badge = "AI"
         end for
     end for
+    m.rows.showRowLabel = m.rowLabels
+    m.rows.rowHeights = m.rowHeights
     m.rows.content = root
     if keepFocus and focusPos <> invalid and focusPos.Count() = 2 and focusPos[0] < root.getChildCount() then
         if focusPos[1] < root.getChild(focusPos[0]).getChildCount() then m.rows.jumpToRowItem = focusPos
     end if
     if m.wantFocus and m.top.isInFocusChain() then m.rows.setFocus(true)
 end sub
+
+' next row to fill for a section: a new line every m.perRow titles; only the first line has a heading
+function rowFor(st as Object) as Object
+    if st.cur = invalid or st.cur.getChildCount() >= m.perRow then
+        st.cur = st.root.createChild("ContentNode")
+        first = (st.parts = 0)
+        if first then st.cur.title = st.title else st.cur.title = ""
+        st.cur.id = st.id
+        st.cur.description = st.title
+        m.rowLabels.Push(first)
+        if first then m.rowHeights.Push(300) else m.rowHeights.Push(262)
+        st.parts = st.parts + 1
+    end if
+    return st.cur
+end function
 
 sub showHero(it as Object, kicker as String)
     if it = invalid then return
@@ -173,7 +217,7 @@ sub onItemFocused()
     n = focusedNode(m.rows.rowItemFocused)
     if n <> invalid then
         row = m.rows.content.getChild(m.rows.rowItemFocused[0])
-        kicker = UCase(row.title)
+        kicker = UCase(row.description)
         if AnyToStr(n.raw.reason) <> "" then
             kicker = "PICKED FOR YOU"
             if row.id = "announcement" then kicker = "JUST ADDED"

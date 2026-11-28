@@ -6,6 +6,8 @@ sub init()
         { label: "Discover", icon: "pkg:/images/icon-discover.png", color: m.t.blue },
         { label: "Live", icon: "pkg:/images/icon-live.png", color: m.t.ochre },
         { label: "Retro TV", icon: "pkg:/images/icon-retro.png", color: "0xD9822BFF" },
+        { label: "News TV", icon: "pkg:/images/icon-news.png", color: "0x5B8DB8FF" },
+        { label: "Radio", icon: "pkg:/images/icon-radio.png", color: "0xE8611AFF" },
         { label: "Music", icon: "pkg:/images/icon-music.png", color: m.t.red },
         { label: "Settings", icon: "pkg:/images/icon-settings.png", color: m.t.olive }
     ]
@@ -14,23 +16,23 @@ sub init()
     for i = 0 to m.defs.Count() - 1
         d = m.defs[i]
         g = holder.createChild("Group")
-        g.translation = [0, i * 72]
+        g.translation = [0, i * 62]
         bg = g.createChild("Rectangle")
         bg.width = 255
-        bg.height = 60
+        bg.height = 54
         bar = g.createChild("Rectangle")
         bar.width = 5
-        bar.height = 60
+        bar.height = 54
         bar.color = d.color
         ic = g.createChild("Poster")
         ic.uri = d.icon
         ic.width = 26
         ic.height = 26
-        ic.translation = [30, 17]
+        ic.translation = [30, 14]
         lb = g.createChild("Label")
         lb.text = UCase(d.label)
         lb.translation = [76, 0]
-        lb.height = 60
+        lb.height = 54
         lb.width = 170
         lb.vertAlign = "center"
         SetFont(lb, 18, true)

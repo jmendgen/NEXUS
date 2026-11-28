@@ -71,6 +71,8 @@ sub init()
     m.playStartMs = 0
     m.adsServed = 0
     m.cdnStream = invalid
+    m.cdnHlsEnd = -1
+    m.cdnLevelH = 0
     m.pingMs = -1
     m.statsTick = 0
     m.sparkVals = []
@@ -90,6 +92,12 @@ sub init()
     m.cueShown = -1
     m.video.observeField("state", "onState")
     m.video.observeField("position", "onPosition")
+    ' network: every downloaded HLS segment (size, download time, level) -> buffer ahead + Wi-Fi telemetry
+    m.video.observeField("downloadedSegment", "onSegment")
+    m.netTimer = m.top.findNode("netTimer")
+    m.netTimer.observeField("fire", "sendTelemetry")
+    m.di = CreateObject("roDeviceInfo")
+    resetNet()
     m.mode = "idle"
     m.tasks = []
     m.midrolls = []
@@ -258,6 +266,8 @@ sub playContent(atPos as Dynamic)
     c.url = m.pb.url
     c.streamFormat = AnyToStr(m.pb.streamFormat)
     c.title = AnyToStr(m.pb.title)
+    ' adaptive ladder: let Roku move between 1080p / 720p / 480p / 360p as the Wi-Fi speed changes
+    if c.streamFormat = "hls" then c.SwitchingStrategy = "full-adaptation"
     if m.seekTarget > 1 then c.playStart = Int(m.seekTarget)
     m.video.enableTrickPlay = false        ' NEXUS draws its own scrub bar with thumbnail previews
     m.video.trickPlayBarVisibilityAuto = false
@@ -268,6 +278,10 @@ end sub
 sub playNode(c as Object)
     m.playStartMs = m.statsClock.TotalMilliseconds()
     m.stallStart = -1
+    m.bufEnd = -1
+    m.lastSegH = 0
+    m.cdnLevelH = 0
+    m.netTimer.control = "start"
     m.video.control = "stop"
     m.video.content = c
     m.video.setFocus(true)
@@ -426,6 +440,8 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     if handleScrubKey(key) then return true
     if key = "back" then
         m.statsTimer.control = "stop"
+        sendTelemetry("closed")
+        m.netTimer.control = "stop"
         stopPip()
         if m.mode = "content" and m.contentStarted then
             saveProgress(m.video.position)
@@ -595,7 +611,9 @@ sub tuneFast(isBreak as Boolean)
     showStatic()
     brk = "0"
     if isBreak then brk = "1"
-    m.tasks.Push(ApiGet("/api/fast/tune/" + id, "onFastTune", { break: brk }))
+    api = AnyToStr(m.req.api)
+    if api = "" then api = "/api/fast"
+    m.tasks.Push(ApiGet(api + "/tune/" + id, "onFastTune", { break: brk }))
     if m.tasks.Count() > 12 then m.tasks.Shift()
 end sub
 
@@ -635,7 +653,11 @@ sub showBanner()
     r = m.fast
     m.top.findNode("bannerAccent").color = AnyToStr(r.channel.color)
     m.top.findNode("bnNum").text = Pad2(Int(AnyToNum(r.channel.number)))
-    m.top.findNode("bnName").text = UCase(AnyToStr(r.channel.name)) + "   ·   RETRO TV"
+    section = AnyToStr(m.req.section)
+    if section = "" then section = "Retro TV"
+    bn = UCase(AnyToStr(r.channel.name))
+    if AnyToStr(r.channel.region) <> "" then bn = bn + "   ·   " + UCase(AnyToStr(r.channel.region))
+    m.top.findNode("bnName").text = bn + "   ·   " + UCase(section)
     m.top.findNode("bnNow").text = AnyToStr(r.program.title)
     timeLine = clockText(r.program.start) + " – " + clockText(r.program.end)
     if AnyToStr(r.program.show) <> "" and LCase(AnyToStr(r.program.show)) <> LCase(AnyToStr(r.program.title)) then timeLine = timeLine + "   ·   " + AnyToStr(r.program.show)
@@ -818,7 +840,8 @@ sub onStatsTick()
     ' --- resolution / codecs (device first, CDN file info as fallback)
     res = "n/a"
     seg = v.streamingSegment
-    if seg <> invalid and seg.width <> invalid and AnyToNum(seg.width) > 0 then res = AnyToStr(seg.width) + "×" + AnyToStr(seg.height) + "  (device)"
+    vl = VideoLevel()
+    if vl.height > 0 and vl.width > 0 then res = AnyToStr(vl.width) + "×" + AnyToStr(vl.height) + "  (" + vl.src + ")"
     if res = "n/a" and media <> invalid and media.width <> invalid then
         res = AnyToStr(media.width) + "×" + AnyToStr(media.height)
         if media.fps <> invalid then res = res + "  ·  " + AnyToStr(media.fps) + " fps"
@@ -836,10 +859,35 @@ sub onStatsTick()
     if media <> invalid and media.container <> invalid and UCase(AnyToStr(media.container)) <> fmt then fmt = fmt + "  ·  " + AnyToStr(media.container)
     if fmt = "MP4" or fmt = "MKV  ·  Matroska" then fmt = fmt + "  (progressive)"
     if fmt = "HLS" then fmt = "HLS  (adaptive segments)"
+    if Left(fmt, 3) = "HLS" and m.mode = "content" then fmt = "HLS  ·  fMP4 segments"
+    ' --- adaptive ladder: levels on the CDN and the one playing now
+    ladder = "n/a"
+    ad = invalid
+    if m.pb <> invalid and m.mode = "content" then ad = m.pb.adaptive
+    if ad <> invalid and ad.levels <> invalid and ad.levels.Count() > 0 then
+        ladder = ""
+        nowH = vl.height
+        for each lv in ad.levels
+            if ladder <> "" then ladder = ladder + " "
+            if nowH > 0 and AnyToNum(lv.height) = nowH then
+                ladder = ladder + "[" + AnyToStr(lv.height) + "p]"
+            else
+                ladder = ladder + AnyToStr(lv.height) + "p"
+            end if
+        end for
+        if nowH = 0 then
+            ladder = ladder + "   ·   player picks by throughput"
+        else if vl.src = "CDN" then
+            ladder = ladder + "  (CDN)"
+        end if
+    else if ad <> invalid and ad.preparing <> invalid then
+        ladder = "single file now  ·  ladder " + AnyToStr(ad.preparing.state)
+        if AnyToNum(ad.preparing.progress) > 0 then ladder = ladder + " " + AnyToStr(Int(AnyToNum(ad.preparing.progress) * 100)) + "%"
+    end if
 
     ' --- bitrates
     rendition = "n/a"
-    if seg <> invalid and seg.segBitrateBps <> invalid and AnyToNum(seg.segBitrateBps) > 0 then rendition = fmtRate(seg.segBitrateBps) + "  (device)"
+    if vl.bps > 0 then rendition = fmtRate(vl.bps) + "  (" + vl.src + ")"
     if rendition = "n/a" and media <> invalid and media.avgBitrate <> invalid then rendition = fmtRate(media.avgBitrate) + " avg  (CDN)"
     thr = "n/a"
     si = v.streamInfo
@@ -857,9 +905,7 @@ sub onStatsTick()
     end if
 
     ' --- buffer & stalls
-    buf = "n/a"
-    bs = v.bufferingStatus
-    if bs <> invalid and bs.percentage <> invalid then buf = AnyToStr(bs.percentage) + "%"
+    buf = BufferText()
     stall = m.stallMs
     if m.stallStart >= 0 then stall = stall + (m.statsClock.TotalMilliseconds() - m.stallStart)
     buf = buf + "   ·   rebuffers " + AnyToStr(m.rebuffers) + " (" + Str(Int(stall / 100) / 10.0).Trim() + " s)"
@@ -890,8 +936,8 @@ sub onStatsTick()
     if m.subIndex >= 0 and m.subIndex < m.subTracks.Count() then subs = AnyToStr(m.subTracks[m.subIndex].label) + "  (" + AnyToStr(m.cues.Count()) + " cues)"
     if m.subTracks.Count() = 0 then subs = "none"
 
-    keys = ["RESOLUTION", "CODECS", "FORMAT", "BITRATE", "THROUGHPUT", "BUFFER", "STARTUP", "SOURCE", "PLAYBACK", "ADS", "SUBTITLES"]
-    vals = [res, codecs, fmt, rendition, thr, buf, startup, src, posTxt, ads, subs]
+    keys = ["RESOLUTION", "CODECS", "FORMAT", "ADAPTIVE", "BITRATE", "THROUGHPUT", "BUFFER", "STARTUP", "SOURCE", "PLAYBACK", "ADS", "SUBTITLES"]
+    vals = [res, codecs, fmt, ladder, rendition, thr, buf, startup, src, posTxt, ads, subs]
     m.statsKeys.text = JoinArr(keys, Chr(10))
     m.statsVals.text = JoinArr(vals, Chr(10))
 
@@ -927,6 +973,25 @@ sub onClientStats(ev as Object)
             exit for
         end if
     end for
+    ' HLS: the furthest NEXUS segment the CDN has sent this TV (buffer fallback for players that don't report)
+    m.cdnHlsEnd = -1
+    lvlH = 0
+    newest = 1000000.0
+    rx = CreateObject("roRegex", "/hls/.*seg(\d+)\.m4s", "")
+    rxl = CreateObject("roRegex", "/hls/[^/]+/(\d+)p/seg", "")
+    ' the most recently sent video segment: its level, and where the download has got to
+    ' (newest, not furthest: a seek or resume can leave segments far ahead from a minute ago)
+    for each st in r.streams
+        res = AnyToStr(st.resource)
+        ml = rxl.Match(res)
+        mt = rx.Match(res)
+        if ml.Count() > 1 and mt.Count() > 1 and AnyToNum(st.last) < newest then
+            newest = AnyToNum(st.last)
+            lvlH = Int(Val(ml[1]))
+            m.cdnHlsEnd = Val(mt[1]) * 6.0
+        end if
+    end for
+    if lvlH > 0 then m.cdnLevelH = lvlH              ' keep the last level seen once the player stops fetching
     if m.cdnStream = invalid and r.streams.Count() > 0 then
         for each st in r.streams
             if st.kind = "video" or st.kind = "live" or st.kind = "ad" then
@@ -1137,3 +1202,149 @@ sub playNext()
     r.AddReplace("position", 0)
     m.top.request = r
 end sub
+
+' ---------------------------------------------------------------- network buffer + Wi-Fi telemetry
+sub resetNet()
+    m.segs = []
+    m.bufEnd = -1
+    m.lastSegH = 0
+    m.switches = 0
+    m.netSent = 0
+    m.lastNetInfo = -100000
+end sub
+
+' One HLS segment finished downloading. Roku reports its size and download time, so we know the
+' real Wi-Fi speed per segment, and how far ahead of the playhead the player has buffered.
+sub onSegment()
+    d = m.video.downloadedSegment
+    if d = invalid then return
+    st = AnyToNum(d.SegStartTime)
+    dur = 6.0
+    url = AnyToStr(d.SegUrl)
+    rx = CreateObject("roRegex", "seg(\d+)\.m4s", "")
+    mt = rx.Match(url)
+    if mt.Count() > 1 then
+        st = (Val(mt[1]) - 1) * dur                ' NEXUS ladders: 6 s segments, numbered from 1
+    else if st > 100000 then
+        st = st / 1000                              ' some players report milliseconds
+    end if
+    segType = Int(AnyToNum(d.SegType))              ' 0 muxed, 1 audio, 2 video, 3 captions
+    isAudio = (segType = 1 or Instr(1, url, "/audio/") > 0)
+    if not isAudio and (st + dur > m.bufEnd or st + dur < m.video.position) then m.bufEnd = st + dur
+    h = Int(AnyToNum(d.Height))
+    if isAudio then h = 0
+    if h > 0 and m.lastSegH > 0 and h <> m.lastSegH then m.switches = m.switches + 1
+    if h > 0 then m.lastSegH = h
+    if m.segs.Count() < 40 then
+        m.segs.Push({ "seq": AnyToNum(d.SegSequence), "bytes": AnyToNum(d.SegSize), "ms": AnyToNum(d.DownloadDuration),
+                      "bps": AnyToNum(d.SegBitrateBps), "height": h, "start": st, "type": segType, "audio": isAudio, "status": AnyToStr(d.Status) })
+    end if
+end sub
+
+' seconds of video downloaded ahead of the playhead (HLS only; -1 = unknown)
+function BufferAhead() as Float
+    if m.bufEnd < 0 then return -1
+    a = m.bufEnd - m.video.position
+    if a < 0 then a = 0
+    return a
+end function
+
+function BufferText() as String
+    v = m.video
+    bs = v.bufferingStatus
+    if v.state = "buffering" and bs <> invalid and bs.percentage <> invalid then return "refilling  " + AnyToStr(bs.percentage) + "%"
+    a = BufferAhead()
+    if a >= 0 then return Str(Int(a * 10) / 10.0).Trim() + " s ahead  (network, device)"
+    ' single files: Roku reports no level; the CDN knows how far into the file it has sent
+    fmt = ""
+    if v.content <> invalid then fmt = LCase(AnyToStr(v.content.streamFormat))
+    st = m.cdnStream
+    if (fmt = "mp4" or fmt = "mkv") and st <> invalid and AnyToNum(st.size) > 0 and AnyToNum(v.duration) > 0 then
+        a = AnyToNum(st.pos) / AnyToNum(st.size) * AnyToNum(v.duration) - AnyToNum(v.position)
+        if a < 0 then a = 0
+        return Str(Int(a * 10) / 10.0).Trim() + " s ahead  (CDN estimate)"
+    end if
+    if fmt = "hls" and m.cdnHlsEnd <> invalid and m.cdnHlsEnd > 0 then
+        a = m.cdnHlsEnd - AnyToNum(v.position)
+        if a < 0 then a = 0
+        return Str(Int(a * 10) / 10.0).Trim() + " s ahead  (CDN estimate)"
+    end if
+    if fmt = "hls" and m.statsClock.TotalMilliseconds() - m.playStartMs > 15000 then return "not reported by this player"
+    if fmt = "hls" then return "measuring…"
+    return "n/a"
+end function
+
+' Every 5 s while the player is open: what the TV sees on its Wi-Fi -> CDN Monitor tab
+sub sendTelemetry(final = "" as Dynamic)
+    if m.req = invalid then return
+    isFinal = (type(final) = "roString" or type(final) = "String")
+    if not isFinal and (m.mode = "closing" or m.mode = "done" or m.mode = "idle") then
+        m.netTimer.control = "stop"
+        return
+    end if
+    v = m.video
+    t = { "device": m.global.viewerId, "name": AnyToStr(m.global.viewerName), "mode": m.mode, "state": AnyToStr(v.state),
+          "position": AnyToNum(v.position), "duration": AnyToNum(v.duration), "rebuffers": m.rebuffers, "ttffms": m.ttff,
+          "switches": m.switches, "bufferahead": BufferAhead(), "segments": m.segs }
+    if isFinal then
+        if final <> "" then t["state"] = final
+    end if
+    stall = m.stallMs
+    if m.stallStart >= 0 then stall = stall + (m.statsClock.TotalMilliseconds() - m.stallStart)
+    t["stallms"] = stall
+    if v.content <> invalid then
+        t["format"] = AnyToStr(v.content.streamFormat)
+        t["title"] = AnyToStr(v.content.title)
+        t["url"] = AnyToStr(v.content.url)
+    end if
+    bs = v.bufferingStatus
+    if bs <> invalid and bs.percentage <> invalid then t["bufferpct"] = AnyToNum(bs.percentage)
+    lv = VideoLevel()
+    t["height"] = lv.height
+    t["width"] = lv.width
+    t["levelbps"] = lv.bps
+    si = v.streamInfo
+    if si <> invalid then
+        t["measuredbps"] = AnyToNum(si.measuredBitrate)
+        t["streambps"] = AnyToNum(si.streamBitrate)
+        if si.isUnderrun <> invalid then t["underrun"] = (si.isUnderrun = true)
+    end if
+    ' the Wi-Fi link itself, every 30 s (SSID, band / protocol, signal, quality)
+    now = m.statsClock.TotalMilliseconds()
+    if now - m.lastNetInfo > 30000 then
+        m.lastNetInfo = now
+        if FindMemberFunction(m.di, "GetConnectionInfo") <> invalid then t["net"] = m.di.GetConnectionInfo()
+        t["model"] = m.di.GetModel()
+        if FindMemberFunction(m.di, "GetModelDisplayName") <> invalid then t["modelname"] = m.di.GetModelDisplayName()
+        if FindMemberFunction(m.di, "GetOSVersion") <> invalid then t["os"] = m.di.GetOSVersion()
+        if FindMemberFunction(m.di, "GetLinkStatus") <> invalid then t["link"] = m.di.GetLinkStatus()
+    end if
+    m.segs = []
+    m.netTask = ApiPost("/api/telemetry", t)
+end sub
+
+' The HLS level playing now. With audio as its own rendition, streamingSegment can describe the
+' audio segment (no size), so fall back to the last downloaded video segment and the ladder's bit rate.
+function VideoLevel() as Object
+    out = { height: 0, width: 0, bps: 0, src: "device" }
+    seg = m.video.streamingSegment
+    if seg <> invalid and AnyToNum(seg.height) > 0 then
+        out.height = Int(AnyToNum(seg.height))
+        out.width = Int(AnyToNum(seg.width))
+        out.bps = AnyToNum(seg.segBitrateBps)
+    else if m.lastSegH > 0 then
+        out.height = m.lastSegH
+    else if m.cdnLevelH <> invalid and m.cdnLevelH > 0 then
+        out.height = m.cdnLevelH                    ' the level the CDN is sending this TV
+        out.src = "CDN"
+    end if
+    if out.height > 0 and m.pb <> invalid and m.pb.adaptive <> invalid and m.pb.adaptive.levels <> invalid then
+        for each lv in m.pb.adaptive.levels
+            if Int(AnyToNum(lv.height)) = out.height then
+                if out.width = 0 then out.width = Int(AnyToNum(lv.width))
+                if out.bps = 0 or out.bps < 400000 then out.bps = AnyToNum(lv.bandwidth)
+            end if
+        end for
+    end if
+    return out
+end function

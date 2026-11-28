@@ -39,12 +39,17 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape as xml_escape
 
 import compat
+import hls
+import handoff
+import netmon as netmon_mod
+import shaper as shaper_mod
 import fast
 import mkv
 import meter as meter_mod
 import mcp_recs
 import youtube
 import directors
+import roku_images
 import trickplay
 import music as music_mod
 
@@ -90,6 +95,8 @@ class DB:
         self.data.setdefault("youtube", [dict(e) for e in youtube.DEFAULTS])
         self.data.setdefault("stats", {"impressions": {}, "completes": {}, "plays": {}})
         self.data.setdefault("fast", fast.default_config())
+        self.data.setdefault("news", fast.default_config(fast.NEWS_CHANNELS))
+        self.data.setdefault("radio", fast.default_config(fast.RADIO_CHANNELS))
         self._rr = 0  # round-robin cursor
 
     def save(self):
@@ -112,8 +119,14 @@ class DB:
 
 db = None  # set in main()
 tv = None  # fast.FastEngine, set in main()
+news = None  # fast.FastEngine for News TV (Internet Archive worldTV), set in main()
+radio = None  # fast.FastEngine for NEXUS Radio (Internet Archive oldtimeradio, 1980s-90s), set in main()
+CHANNEL_EXTRAS = ("region", "band", "freq", "kind", "tagline")
 music = None  # music.Music, set in main()
 meter = meter_mod.Meter()
+netmon = netmon_mod.NetMonitor()
+shaper = shaper_mod.Shaper()
+netmon.limit_info = lambda ip: (shaper.limit_for(ip), shaper.changed_at)
 viewers = None  # mcp_recs.Viewers, set in main()
 recs_mcp = None  # mcp_recs.RecsMCP, set in main()
 _media_info_cache = {}
@@ -162,6 +175,14 @@ def resource_title(res):
     """Map a metered resource (media path, music:/live: key) to a human title."""
     if res.startswith(("music:", "live:")):
         return res.split(":", 1)[1]
+    if "/hls/" in res:                                   # adaptive ladder segment -> the title of its source video
+        key = res.split("/hls/", 1)[1].split("/", 1)[0]
+        for t in db.data["titles"]:
+            for e in [t] + t.get("episodes", []):
+                full = local_media(e.get("video", ""))
+                if full and hls.key_for(full) == key:
+                    return t["title"] if e is t else f"{t['title']} S{e.get('season', 1)}E{e.get('episode', 1)}"
+        return "HLS · " + key
     base = res.replace(".sim.mkv", "")
     for t in db.data["titles"]:
         if t.get("video") and os.path.splitext(t["video"])[0] == os.path.splitext(base)[0]:
@@ -551,6 +572,16 @@ def kick_lookup(slug):
     return info
 
 
+def live_initials(name):
+    """Two letters for a streamer's avatar circle: 'Adin Ross' -> AR, 'BigBoss' -> BB, 'bistecone' -> BI."""
+    words = [w for w in re.split(r"[\s_.\-]+", (name or "").strip()) if w]
+    if len(words) >= 2:
+        return (words[0][0] + words[1][0]).upper()
+    w = words[0] if words else "?"
+    caps = [ch for ch in w[1:] if ch.isupper()]
+    return (w[0] + (caps[0] if caps else w[1:2])).upper()
+
+
 def live_status(ch, base):
     """Return the app-facing description of a live channel incl. a playable URL."""
     out = {
@@ -558,7 +589,10 @@ def live_status(ch, base):
         "source": ch.get("source", "kick"), "delivery": ch.get("delivery", "direct"),
         "description": ch.get("description", ""), "category": ch.get("category", ""),
         "avatar": abs_url(base, ch.get("avatar", "")), "streamTitle": "", "viewers": 0,
-        "isLive": False, "url": "", "note": "",
+        "isLive": False, "url": "", "note": "", "thumbnail": "",
+        "initials": live_initials(ch.get("name") or ch.get("slug", "")),
+        # generated placeholder avatars (media/images/live-N-avatar.png) are drawn by the app instead
+        "avatarCustom": bool(ch.get("avatar")) and not re.search(r"live-\d+-avatar\.png$", ch.get("avatar", "")),
     }
     upstream = ""
     if ch.get("source") == "kick" and ch.get("slug"):
@@ -566,8 +600,11 @@ def live_status(ch, base):
         if k["ok"]:
             out.update({"isLive": k["isLive"], "streamTitle": k.get("streamTitle", ""),
                         "viewers": k.get("viewers", 0), "category": k.get("category") or out["category"]})
+            if k["isLive"] and k.get("thumbnail"):
+                out["thumbnail"] = k["thumbnail"]          # Kick's live frame grab, used by the Live card preview
             if k.get("avatar") and ch.get("useKickAvatar", False):
                 out["avatar"] = k["avatar"]
+                out["avatarCustom"] = True
             upstream = k["playbackUrl"] if k["isLive"] else ""
             if not k["isLive"]:
                 out["note"] = "Channel is offline on Kick"
@@ -614,7 +651,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- plumbing
     def log_message(self, fmt, *args):
-        if not self.path.startswith("/media/") or "--verbose" in sys.argv:
+        if "--verbose" in sys.argv or not self.path.startswith(("/media/", "/api/telemetry", "/api/admin/live-stats")):
             print("[%s] %s %s" % (time.strftime("%H:%M:%S"), self.address_string(), fmt % args))
 
     @property
@@ -716,8 +753,12 @@ class Handler(BaseHTTPRequestHandler):
                 for res, b in snap.pop("topResources"):
                     if "/images/" not in res:                  # artwork isn't streaming traffic
                         per_title[resource_title(res)] += b
+                rates = collections.Counter()
+                for a in act:
+                    rates[a["client"]] += a["bps"]
                 snap.update({"active": act, "clients": len({a["client"] for a in act}),
-                             "perTitle": per_title.most_common(10)})
+                             "perTitle": per_title.most_common(10), "devices": netmon.snapshot(rates, meter.active(idle=60)),
+                             "lab": dict(shaper.config(), switches=netmon.switch_log()[:10])})
                 return self.send_json(snap)
             if path == "/api/music":
                 return self.send_json(music.shows(self.base))
@@ -735,6 +776,24 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/api/fast/tune/([^/]+)$", path)
             if m:
                 return self.api_fast_tune(m.group(1), q)
+            if path == "/api/radio/epg":
+                return self.api_fast_epg(q, radio)
+            m = re.match(r"^/api/radio/tune/([^/]+)$", path)
+            if m:
+                return self.api_fast_tune(m.group(1), q, radio)
+            if path.startswith("/api/radio/stream"):                 # file name in the path = format hint
+                return self.radio_stream((q.get("u") or [""])[0], float((q.get("f") or ["0"])[0] or 0))
+            if path == "/api/admin/radio":
+                return self.send_json({"channels": db.data["radio"]["channels"],
+                                       "status": {c["id"]: radio.status(c["id"]) for c in db.data["radio"]["channels"]}})
+            if path == "/api/news/epg":
+                return self.api_fast_epg(q, news)
+            m = re.match(r"^/api/news/tune/([^/]+)$", path)
+            if m:
+                return self.api_fast_tune(m.group(1), q, news)
+            if path == "/api/admin/news":
+                return self.send_json({"channels": db.data["news"]["channels"],
+                                       "status": {c["id"]: news.status(c["id"]) for c in db.data["news"]["channels"]}})
             if path == "/api/admin/fast":
                 return self.send_json({"channels": db.data["fast"]["channels"],
                                        "status": {c["id"]: tv.status(c["id"]) for c in db.data["fast"]["channels"]}})
@@ -742,6 +801,17 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"items": youtube.public(db.data["youtube"], self.base, https_get)})
             if path == "/api/admin/youtube":
                 return self.send_json({"items": db.data["youtube"]})
+            if path == "/api/actors":
+                return self.send_json({"actors": [{k: a[k] for k in ("name", "catalogCount", "catalogTitles")}
+                                                  for a in directors.catalog_actors(db.data["titles"])]})
+            if path == "/api/actors/filmography":
+                name = (q.get("name") or [""])[0].strip()
+                actors = directors.catalog_actors(db.data["titles"])
+                if name not in [a["name"] for a in actors]:
+                    return self.error(404, "not a catalogue actor")
+                directors.set_hints(actors)
+                return self.send_json(directors.public(directors.get(name, https_get, directors.ACTOR),
+                                                       db.data["titles"], self.base))
             if path == "/api/directors":
                 return self.send_json({"directors": directors.catalog_directors(db.data["titles"])})
             if path == "/api/directors/filmography":
@@ -823,6 +893,10 @@ class Handler(BaseHTTPRequestHandler):
             # ---- admin reads
             if path == "/api/admin/db":
                 return self.send_json(db.data)
+            if path == "/api/admin/shaper":
+                return self.send_json(shaper.config())
+            if path == "/api/admin/hls":
+                return self.send_json(dict(hls.overview(), titles=self.hls_titles()))
             if path == "/api/admin/files":
                 return self.api_files()
             if path == "/api/admin/compat":
@@ -844,6 +918,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_mcp()
         if path == "/api/watch":
             return self.api_watch()
+        if path == "/api/telemetry":
+            netmon.record(self.client_address[0], self.read_json() or {})
+            return self.send_json({"ok": True})
+        if path == "/api/handoff":
+            return self.api_handoff()
         if path == "/api/youtube/launch":
             return self.api_youtube_launch()
         if path in ("/api/viewer/list", "/api/viewer/rate", "/api/viewer/parental", "/api/viewer/pin"):
@@ -923,6 +1002,8 @@ class Handler(BaseHTTPRequestHandler):
     def serve_file(self, full, cache=False, resource=None):
         if not os.path.isfile(full):
             return self.error(404, "file not found")
+        if resource and "/images/" not in resource:
+            shaper.delay(self.client_address[0])      # Network lab: extra latency
         size = os.path.getsize(full)
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         start, end = 0, size - 1
@@ -951,24 +1032,36 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(length))
-        self.send_header("Cache-Control", "public, max-age=3600" if cache else "no-store")
+        # HLS ladders: never cached by the player, so every segment really crosses the network
+        # (the Wi-Fi monitor sees each level fetched, and Network lab limits apply on replays too)
+        no_cache = not cache or (resource is not None and "/hls/" in resource)
+        self.send_header("Cache-Control", "no-store" if no_cache else "public, max-age=3600")
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
         if self.command == "HEAD":
             return
+        # Network lab (shaper.py): per-TV bandwidth limit for media, artwork excluded
+        ip = self.client_address[0]
+        shaped = bool(resource) and "/images/" not in resource and shaper.limit_for(ip) > 0
+        piece = shaper.piece_size(ip, CHUNK) if shaped else CHUNK
+        lvl = re.search(r"/hls/[^/]+/(\d+)p/seg(\d+)\.m4s$", resource or "")
+        if lvl and self.command != "HEAD":
+            netmon.cdn_fetch(ip, int(lvl.group(1)), int(lvl.group(2)))   # which level this TV is downloading now
         with open(full, "rb") as f:
             f.seek(start)
             remaining = length
             while remaining > 0:
-                buf = f.read(min(CHUNK, remaining))
+                buf = f.read(min(piece, remaining))
                 if not buf:
                     break
+                if shaped:
+                    shaper.consume(ip, len(buf))
                 self.wfile.write(buf)
                 remaining -= len(buf)
                 if resource:
                     kind = "ad" if "/ads/" in resource else "image" if "/images/" in resource else "video"
-                    meter.add(self.client_address[0], resource, kind, len(buf))
+                    meter.add(self.client_address[0], resource, kind, len(buf), pos=end + 1 - remaining, size=size)
 
     # ---- public API
     def all_public(self):
@@ -1169,6 +1262,23 @@ class Handler(BaseHTTPRequestHandler):
             if full and os.path.exists(compat.CompatJobs.out_path_for(full)):
                 src = rel_media(compat.CompatJobs.out_path_for(full))
                 compat_used = True
+        # adaptive streaming: the HLS ladder once it exists (H.264 + AAC, so no simulator copy needed)
+        adaptive = None
+        full_orig = local_media(src_orig)
+        if full_orig and (q.get("hls") or ["1"])[0] != "0" and hls.enabled:
+            ladder = hls.ready(full_orig)
+            if ladder:
+                src, compat_used = hls.master_rel(full_orig), False
+                adaptive = {"levels": [{"height": r["height"], "width": r["width"], "bandwidth": r["bandwidth"]}
+                                       for r in ladder["renditions"]]}
+                top = ladder["renditions"][0]
+                adaptive["media"] = {"container": "HLS fMP4", "width": top["width"], "height": top["height"],
+                                     "fps": round(ladder.get("fps") or 0, 2) or None, "video": "H.264",
+                                     "audio": "AAC" if ladder.get("audio") else "none", "channels": 2,
+                                     "avgBitrate": top["average"], "duration": ladder.get("duration")}
+            else:
+                hls.ensure(full_orig, urgent=True)
+                adaptive = {"levels": [], "preparing": hls.status(full_orig)}
         url = abs_url(self.base, src)
         tkey = trickplay.key_for(tid, ep_id if t.get("type") == "series" else "")
         trickplay.ensure(tkey, local_media(src_orig))
@@ -1198,12 +1308,71 @@ class Handler(BaseHTTPRequestHandler):
             "subtitles": subtitle_payload(subs, self.base),
             "compatAudio": compat_used,
             "trick": trick, "next": nxt,
-            "media": media_info(local_media(src)) if local_media(src) else None,
+            "media": (adaptive or {}).get("media") or (media_info(local_media(src)) if local_media(src) else None),
+            "adaptive": adaptive,
         })
 
+    # ---- Radio: "live" relay. The stream starts at the broadcast position (fraction f of the file),
+    # so players never have to seek into a long VBR MP3 (MP3 decoders resync on the next frame).
+    _sizes = {}
+
+    def radio_stream(self, url, frac):
+        if not radio.allowed(url):
+            return self.error(404, "unknown programme")
+        hdrs = {"User-Agent": music_mod.UA, "Accept": "*/*"}
+        try:
+            size = self._sizes.get(url)
+            if not size:
+                with https_get(url, timeout=30, headers=dict(hdrs, Range="bytes=0-0")) as r0:
+                    size = int((r0.headers.get("Content-Range") or "/0").rsplit("/", 1)[-1] or 0)
+                self._sizes[url] = size
+            base = int(size * min(0.98, max(0.0, frac))) if size else 0
+            total = size - base
+            a, b, partial = 0, total - 1, False
+            m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            if m and total > 0:
+                partial = True
+                if m.group(1):
+                    a = int(m.group(1))
+                    if m.group(2):
+                        b = min(total - 1, int(m.group(2)))
+                elif m.group(2):
+                    a = max(0, total - int(m.group(2)))
+                if a >= total:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.end_headers()
+                    return
+            r = https_get(url, timeout=30, headers=dict(hdrs, Range=f"bytes={base + a}-{base + b}"))
+        except urllib.error.HTTPError as e:
+            return self.error(e.code, "upstream error")
+        except Exception as e:  # noqa: BLE001
+            return self.error(502, f"upstream failed: {e}")
+        with r:
+            self.send_response(206 if partial else 200)
+            self.cors()
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(b - a + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if partial:
+                self.send_header("Content-Range", f"bytes {a}-{b}/{total}")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            res = "radio:" + urllib.parse.unquote(url.rsplit("/", 1)[-1])
+            try:
+                while True:
+                    buf = r.read(CHUNK)
+                    if not buf:
+                        break
+                    self.wfile.write(buf)
+                    meter.add(self.client_address[0], res, "audio", len(buf))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
     # ---- Music: range-forwarding audio relay (only for tracks of the listed shows)
-    def music_stream(self, url):
-        if not music.allowed(url):
+    def music_stream(self, url, source=None):
+        if not (source.allowed(url) if source else music.allowed(url)):
             return self.error(404, "unknown track")
         hdrs = {"User-Agent": music_mod.UA, "Accept": "*/*"}
         if self.headers.get("Range"):
@@ -1243,6 +1412,8 @@ class Handler(BaseHTTPRequestHandler):
         if not p:
             return None
         out = {k: p[k] for k in ("title", "show", "start", "end", "duration")}
+        if p.get("date"):
+            out["date"] = p["date"]
         if now:
             out["progress"] = round(max(0.0, min(1.0, (now - p["start"]) / max(1, p["end"] - p["start"]))), 3)
         return out
@@ -1264,6 +1435,25 @@ class Handler(BaseHTTPRequestHandler):
         print(f"[youtube] launch {vid} on {ip}: {'ok' if res['ok'] else res.get('error')}")
         return self.send_json(dict(res, roku=ip, videoId=vid), 200 if res["ok"] else 502)
 
+    def api_handoff(self):
+        """Open a title that isn't in the catalogue in another Roku channel (see handoff.py)."""
+        # BrightScript lower-cases unquoted object keys (contentId -> contentid): read keys case-blind
+        body = {str(k).lower(): v for k, v in (self.read_json() or {}).items()}
+        body["contentId"] = body.get("contentid")
+        ip = self.client_address[0]
+        try:                                            # the Roku reports its own LAN address
+            cand = ipaddress.ip_address(str(body.get("ip") or ""))
+            if cand.version == 4 and cand.is_private:
+                ip = str(cand)
+        except ValueError:
+            pass
+        action = body.get("action") if body.get("action") in ("open", "install", "search") else "open"
+        res = handoff.handoff(ip, action, str(body.get("service") or ""), str(body.get("contentId") or ""),
+                              str(body.get("title") or ""), body.get("year") or 0, str(body.get("kind") or "Film"))
+        print(f"[handoff] {action} {body.get('service') or 'search'} '{body.get('title')}' "
+              f"id={body.get('contentId') or '-'} on {ip}: {res.get('method') or res.get('error')} {res.get('ecp', '')}")
+        return self.send_json(dict(res, roku=ip))
+
     def api_fast_channels(self):
         now = time.time()
         out = []
@@ -1282,51 +1472,60 @@ class Handler(BaseHTTPRequestHandler):
         return {"title": p["title"], "start": p["start"], "end": p["end"], "reason": p["reason"],
                 "at": time.strftime("%H:%M", time.localtime(p["start"]))}
 
-    def api_fast_epg(self, q):
+    def api_fast_epg(self, q, eng=None):
+        eng = eng or tv
         now = time.time()
         start = int(float((q.get("start") or [now])[0]))
         start -= start % 1800                                    # align to the half hour
         hours = min(12.0, float((q.get("hours") or ["3"])[0]))
         end = start + int(hours * 3600)
         chans = []
-        for c in tv.channels():
+        for c in eng.channels():
             progs = []
-            for p in tv.programmes_between(c["id"], start, end):
+            for p in eng.programmes_between(c["id"], start, end):
                 d = self._prog(p)
-                pk = retro_pick(c["id"], p)
+                pk = retro_pick(c["id"], p) if eng is tv else None
                 if pk:
                     d["pick"] = pk["reason"]
                 progs.append(d)
-            chans.append({"id": c["id"], "number": c.get("number"), "name": c["name"], "color": c.get("color"),
-                          "programs": progs, "status": tv.status(c["id"])})
+            chans.append(dict({k: c[k] for k in CHANNEL_EXTRAS if k in c},
+                              id=c["id"], number=c.get("number"), name=c["name"], color=c.get("color"),
+                              programs=progs, status=eng.status(c["id"])))
         self.send_json({"now": int(now), "start": start, "end": end, "channels": chans})
 
-    def api_fast_tune(self, cid, q):
-        ch = tv.channel(cid)
+    def api_fast_tune(self, cid, q, eng=None):
+        eng = eng or tv
+        ch = eng.channel(cid)
         if not ch:
             return self.error(404, "no such channel")
         now = time.time()
-        cur, nxt = tv.now_next(cid, now)
+        cur, nxt = eng.now_next(cid, now)
         if not cur:
-            st = tv.status(cid)
+            st = eng.status(cid)
             msg = "This channel's line-up is still being built — try again in a minute." if st["building"] or not st["programs"] \
                 else "Nothing scheduled right now."
             return self.error(503, msg)
         s = db.data["settings"]
         brk = (q.get("break") or ["0"])[0] == "1"
         ads = []
-        if s.get("adsEnabled", True):
+        if eng is tv and s.get("adsEnabled", True):          # News TV recordings are never monetised
             if brk and s.get("midrollEnabled", True):
                 ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("podSize", 1)))]
             elif not brk and s.get("prerollEnabled", True):
                 ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("prerollPodSize", 1)))]
         with db.lock:
-            key = "fast:" + cid
+            key = eng.key + ":" + cid
             db.data["stats"]["plays"][key] = db.data["stats"]["plays"].get(key, 0) + 1
         self.send_json({
-            "channel": {"id": cid, "number": ch.get("number"), "name": ch["name"], "color": ch.get("color")},
-            "program": dict(self._prog(cur, now), url=cur["url"], streamFormat="mp4", item=cur["item"], license=cur["license"]),
-            "offset": round(now - cur["start"], 1), "next": self._prog(nxt), "ads": ads, "now": int(now),
+            "channel": dict({k: ch[k] for k in CHANNEL_EXTRAS if k in ch},
+                            id=cid, number=ch.get("number"), name=ch["name"], color=ch.get("color")),
+            "program": dict(self._prog(cur, now), url=cur["url"], streamFormat=cur.get("format") if eng is radio else "mp4",
+                            item=cur["item"], license=cur["license"],
+                            fileDuration=cur.get("fileDuration", cur["duration"]),
+                            stream=(f"{self.base}/api/radio/stream/live.mp3?f={(now - cur['start']) / max(1.0, cur['duration']):.4f}&u="
+                                    + urllib.parse.quote(cur["url"], safe="")) if eng is radio else None,
+                            remaining=round(cur["end"] - now, 1)),
+            "offset": round(cur.get("seek", 0) + now - cur["start"], 1), "next": self._prog(nxt), "ads": ads, "now": int(now),
         })
 
     def api_subtitles(self, rel):
@@ -1488,6 +1687,8 @@ class Handler(BaseHTTPRequestHandler):
                 f.write(buf)
                 left -= len(buf)
         os.replace(tmp, dest)
+        if kind == "video":
+            hls.ensure(dest)                   # adaptive ladder (1080p/720p/480p/360p) in the background
         if kind in ("video", "ad") and name.lower().endswith((".mkv", ".webm")):
             return self.send_json(dict({"ok": True, "path": f"media/{UPLOAD_DIRS[kind]}/{name}", "size": n},
                                        **self.inspect_matroska(dest), compat=compat_check(dest)))
@@ -1505,7 +1706,33 @@ class Handler(BaseHTTPRequestHandler):
             with open(dest, "w", encoding="utf-8") as f:
                 f.write(text)
             return self.send_json({"ok": True, "path": f"media/subtitles/{name}", "size": n, "cues": len(cues)})
+        if kind == "image":
+            # Roku only draws baseline JPEG / PNG / GIF / BMP: convert anything else (progressive JPEG,
+            # WebP, JPEG XL, HEIC, AVIF, ...) and report it, so the artwork never shows up blank on the TV
+            fix = roku_images.make_roku_safe(dest)
+            name = os.path.basename(fix["path"])
+            out = {"ok": True, "path": f"media/images/{name}", "size": os.path.getsize(fix["path"]), "format": fix.get("to") or fix["from"]}
+            if fix.get("changed"):
+                out["converted"] = fix["note"]
+                out["warnings"] = [fix["note"]]
+            elif fix.get("warning"):
+                out["warnings"] = [fix["warning"]]
+            return self.send_json(out)
         self.send_json({"ok": True, "path": f"media/{UPLOAD_DIRS[kind]}/{name}", "size": n})
+
+    def hls_titles(self):
+        out = []
+        for t in db.data["titles"]:
+            srcs = [("", t.get("video", ""))] + [(f"S{e.get('season', 1)}E{e.get('episode', 1)}", e.get("video", ""))
+                                                for e in t.get("episodes", [])]
+            for label, v in srcs:
+                full = local_media(v)
+                if full:
+                    st = hls.status(full)
+                    out.append({"id": t["id"], "title": (t.get("title", "") + " " + label).strip(), "video": v,
+                                "state": st["state"], "progress": round(st.get("progress", 0), 3),
+                                "levels": [f"{r['height']}p" for r in st.get("renditions", [])], "error": st.get("error")})
+        return out
 
     def inspect_matroska(self, full):
         """Probe an MKV and pull out any embedded text subtitles as .srt files."""
@@ -1594,6 +1821,24 @@ class Handler(BaseHTTPRequestHandler):
                 db.save()
             tv.warm()       # rebuild pools whose query changed
             return self.send_json({"ok": True})
+        if path == "/api/admin/shaper" and method == "PUT":
+            body = self.read_json()
+            if not isinstance(body, dict):
+                return self.error(400, "bad json")
+            cfg = shaper.update(body)
+            print(f"[network lab] {'on' if cfg['enabled'] else 'off'} · {cfg['kbps']} kb/s · +{cfg['latencyMs']} ms · {cfg['target']}")
+            return self.send_json(cfg)
+        if path == "/api/admin/shaper/ramp" and method == "POST":
+            body = self.read_json() or {}
+            if body.get("stop"):
+                return self.send_json(shaper.stop_ramp())
+            if "target" in body:
+                shaper.update({"target": body["target"]})
+            cfg = shaper.start_ramp(body.get("fromKbps") or shaper.kbps, body.get("toKbps") or 500,
+                                    body.get("stepPct") or 15, body.get("stepSec") or 30, body.get("upAgain", True))
+            print(f"[network lab] staircase {cfg['ramp']['from']} -> {cfg['ramp']['to']} kb/s, "
+                  f"-{cfg['ramp']['stepPct']}% every {cfg['ramp']['stepSec']} s")
+            return self.send_json(cfg)
         if path == "/api/admin/settings" and method == "PUT":
             body = self.read_json()
             if not isinstance(body, dict):
@@ -1602,6 +1847,7 @@ class Handler(BaseHTTPRequestHandler):
                 db.data["settings"].update(body)
                 db.save()
             compat.PREFERRED_LANGUAGE = db.data["settings"].get("audioLanguage", "eng")
+            hls.enabled = db.data["settings"].get("adaptiveStreaming", True) is not False
             return self.send_json(db.data["settings"])
         if path == "/api/admin/stats/reset" and method == "POST":
             with db.lock:
@@ -1611,6 +1857,10 @@ class Handler(BaseHTTPRequestHandler):
         if not m:
             return self.error(404, "no route")
         coll, oid = coll_map[m.group(1)], m.group(2)
+        if coll == "titles":
+            # new or edited titles can bring new directors / actors: queue their filmographies
+            threading.Timer(1.0, warm_people).start()
+            threading.Timer(1.5, warm_hls).start()
         items = db.data[coll]
         with db.lock:
             if method == "DELETE" and oid:
@@ -1641,6 +1891,25 @@ class Handler(BaseHTTPRequestHandler):
         return self.error(405, "method not allowed")
 
 
+def warm_people():
+    """Queue filmographies for every catalogue director and actor (the worker skips fresh ones)."""
+    directors.warm([d["name"] for d in directors.catalog_directors(db.data["titles"])], https_get)
+    actors = directors.catalog_actors(db.data["titles"])
+    directors.set_hints(actors)
+    directors.warm([a["name"] for a in actors], https_get, directors.ACTOR)
+
+
+def catalog_videos():
+    vids = [local_media(t.get("video", "")) for t in db.data["titles"] if t.get("type") != "series"]
+    vids += [local_media(e.get("video", "")) for t in db.data["titles"] for e in t.get("episodes", [])]
+    return [v for v in dict.fromkeys(vids) if v]
+
+
+def warm_hls():
+    """Queue an adaptive ladder for every catalogue video that doesn't have one yet (shortest first)."""
+    hls.warm(sorted(catalog_videos(), key=lambda p: os.path.getsize(p)))
+
+
 def main():
     global db
     ap = argparse.ArgumentParser(description="NEXUS local CDN")
@@ -1659,14 +1928,23 @@ def main():
     threading.Thread(target=music.build, daemon=True).start()
     tv = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "fast_cache.json"))
     tv.warm()
+    global news
+    news = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "news_cache.json"), key="news", defaults=fast.NEWS_CHANNELS)
+    news.warm()
+    global radio
+    radio = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "radio_cache.json"), key="radio", defaults=fast.RADIO_CHANNELS)
+    radio.warm()
+    threading.Thread(target=roku_images.sweep, args=(os.path.join(MEDIA_DIR, "images"),), name="image-sweep", daemon=True).start()
     directors.set_contact(db.data["settings"].get("wikimediaContact", ""))
-    directors.warm([d["name"] for d in directors.catalog_directors(db.data["titles"])], https_get)
+    warm_people()
     for ad in db.data["ads"]:
         ensure_sprites(ad)
     compat.PREFERRED_LANGUAGE = db.data["settings"].get("audioLanguage", "eng")
     trickplay.warm([(trickplay.key_for(t["id"]), local_media(t.get("video", ""))) for t in db.data["titles"] if t.get("type") != "series"]
                    + [(trickplay.key_for(t["id"], e["id"]), local_media(e.get("video", "")))
                       for t in db.data["titles"] for e in t.get("episodes", [])])
+    hls.enabled = db.data["settings"].get("adaptiveStreaming", True) is not False
+    warm_hls()
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
     try:

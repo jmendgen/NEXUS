@@ -19,9 +19,9 @@
     <DirectorView id="dirView" translation="[0,196]" visible="false"/>
     <!-- dropdown (drawn on top) -->
     <Group id="dropdown" visible="false">
-      <Rectangle id="ddBg" width="224" height="380" color="0x2A2620FF"/>
-      <Rectangle id="ddEdge" width="224" height="3" color="0xC8A45CFF"/>
-      <LabelList id="ddList" translation="[0,8]" itemSize="[224,40]" numRows="9"
+      <Rectangle id="ddBg" width="210" height="340" color="0x2A2620FF"/>
+      <Rectangle id="ddEdge" width="210" height="3" color="0xC8A45CFF"/>
+      <LabelList id="ddList" translation="[0,8]" itemSize="[210,36]" numRows="9"
         color="0xE8DFCFFF" focusedColor="0x1E1B17FF" vertFocusAnimationStyle="floatingFocus"
         focusBitmapUri="pkg:/images/solid.png" focusBitmapBlendColor="0xC8A45CFF"
         focusFootprintBitmapUri="pkg:/images/solid.png" focusFootprintBlendColor="0x433C33FF"/>

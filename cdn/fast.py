@@ -57,8 +57,93 @@ DEFAULT_CHANNELS = [
 ]
 
 
-def default_config():
-    return {"channels": [dict(c, enabled=True, pin=[], exclude=[]) for c in DEFAULT_CHANNELS]}
+# News TV: ten stations from the Internet Archive "TV from Around the World" collection
+# (archive.org/details/worldTV). Each channel loops its one public recording (22 January 2014),
+# split into 30-minute guide blocks. These are broadcasters' recordings, not public domain:
+# they are streamed straight from archive.org, never stored or re-hosted, and carry no ads.
+WORLDTV_PART = 1800
+NEWS_CHANNELS = [
+    {"id": "telesur", "number": 1, "name": "teleSUR", "region": "Venezuela · Spanish", "color": "0xB1060FFF",
+     "recordings": ["TELESUR_20140122_190000_Telesur_Noticias"], "show": "Telesur Noticias"},
+    {"id": "belarus", "number": 2, "name": "Belarus TV", "region": "Belarus · Russian", "color": "0x3E7C59FF",
+     "recordings": ["BELARUSTV_20140122_190000_News"], "show": "News"},
+    {"id": "nta", "number": 3, "name": "NTA Nigeria", "region": "Nigeria · English", "color": "0x2F8F4EFF",
+     "recordings": ["NTA_20140122_180000_English_Programming_From_Nigeria"], "show": "Evening Block"},
+    {"id": "ssudan", "number": 4, "name": "South Sudan TV", "region": "South Sudan · English", "color": "0x46637FFF",
+     "recordings": ["SOUTHERNSUDAN_20140122_180000_English_Programming_from_Sudan"], "show": "Evening Block"},
+    {"id": "tvri", "number": 5, "name": "TVR International", "region": "Romania · Romanian", "color": "0x2D5DA8FF",
+     "recordings": ["TVRI_20140122_180000_Romanian_Programming"], "show": "Evening Block"},
+    {"id": "qatar", "number": 6, "name": "Qatar TV", "region": "Qatar · Arabic", "color": "0x8A1538FF",
+     "recordings": ["QATARTV_20140122_180000_Arabic_Programming_From_Qatar"], "show": "Evening Block"},
+    {"id": "jordan", "number": 7, "name": "Jordan TV", "region": "Jordan · Arabic & French", "color": "0xC8A45CFF",
+     "recordings": ["JORDANTV_20140122_180000_Arabic_and_French_Programming"], "show": "Evening Block"},
+    {"id": "maghribia", "number": 8, "name": "Al Maghribia", "region": "Morocco · Arabic & French", "color": "0xC1272DFF",
+     "recordings": ["ALMAGHRIBIA_20140122_180000_Arabic_and_French_Programming"], "show": "Evening Block"},
+    {"id": "algerie", "number": 9, "name": "Canal Algérie", "region": "Algeria · French & Arabic", "color": "0x5E8C8AFF",
+     "recordings": ["CANALALGERIE_20140122_180000_Arabic_and_French_programming"], "show": "Evening Block"},
+    {"id": "vtv4", "number": 10, "name": "VTV4", "region": "Vietnam · international", "color": "0xD9822BFF",
+     "recordings": ["VTV4_20140122_190000"], "show": "VTV4 overnight"},
+]
+
+
+# NEXUS Radio: twenty stations built from 1980s and 1990s broadcasts in the Internet Archive
+# "Old Time Radio" collection (archive.org/details/oldtimeradio). Each station groups series by
+# title; music stations sit on the FM dial, talk on AM. Streamed from archive.org, no ads.
+RADIO_YEARS = "(year:[1980 TO 1999] OR date:[1980-01-01 TO 1999-12-31])"
+RADIO_CHANNELS = [
+    # ---- music (FM)
+    {"id": "tuna", "number": 1, "name": "Charlie Tuna", "band": "FM", "freq": "88.3", "kind": "music",
+     "tagline": "Top 40 radio on AFRTS", "titles": ["Charlie Tuna"]},
+    {"id": "wolfman", "number": 2, "name": "Wolfman Jack", "band": "FM", "freq": "90.1", "kind": "music",
+     "tagline": "Rock & soul on American Forces Radio", "titles": ["American Forces Vietnam Network", "Wolfman Jack"]},
+    {"id": "wfuv", "number": 3, "name": "WFUV Big Broadcast", "band": "FM", "freq": "90.7", "kind": "music",
+     "tagline": "Big band, crooners & classic radio", "titles": ["WFUV"]},
+    {"id": "kteq", "number": 4, "name": "KTEQ College FM", "band": "FM", "freq": "91.3", "kind": "music",
+     "tagline": "Early-90s college radio", "titles": ["KTEQ-FM"]},
+    {"id": "wave", "number": 5, "name": "The Wave", "band": "FM", "freq": "94.7", "kind": "music",
+     "tagline": "Smooth jazz & station airchecks", "titles": ["Station Aircheck Archives", "Smooth Jazz Airchecks"]},
+    {"id": "upstate", "number": 6, "name": "Upstate Hits", "band": "FM", "freq": "96.5", "kind": "music",
+     "tagline": "Upstate New York airchecks, 1989", "titles": ["Upstate NY Airchecks"]},
+    {"id": "country", "number": 7, "name": "Country Express", "band": "FM", "freq": "98.1", "kind": "music",
+     "tagline": "Country music & the Louisiana Hayride", "titles": ["USA Country Express", "Louisiana Hayride", "Matt Monro"]},
+    {"id": "concert", "number": 8, "name": "Concert Hall", "band": "FM", "freq": "102.5", "kind": "music",
+     "tagline": "Symphony & new music from listener radio", "titles": ["Boston Symphony", "KPFA", "KPFK", "Compact Classics", "KOOP", "KZSU"]},
+    {"id": "nostalgia", "number": 9, "name": "Golden Days", "band": "FM", "freq": "105.9", "kind": "music",
+     "tagline": "Nostalgia DJs spin the golden age", "titles": ["Bud Carey", "Golden Days of Radio", "Same Time, Same Station",
+                                                              "Glowing Dial", "When Radio Was", "Radio Classics", "Sunday Matinee"]},
+    # ---- talk (AM)
+    {"id": "wnbc", "number": 10, "name": "WNBC 66", "band": "AM", "freq": "660", "kind": "talk",
+     "tagline": "Morning radio from New York", "titles": ["WNBC", "The Joy Boys", "Steve Allen Show", "Harvey Brinkle"]},
+    {"id": "mutual", "number": 11, "name": "Mutual Theater", "band": "AM", "freq": "710", "kind": "talk",
+     "tagline": "Mutual Radio Theater, 1980", "titles": ["Mutual Radio Theater"]},
+    {"id": "artbell", "number": 12, "name": "Art Bell", "band": "AM", "freq": "720", "kind": "talk",
+     "tagline": "Late-night talk from the high desert", "titles": ["Art Bell"]},
+    {"id": "harvey", "number": 13, "name": "Paul Harvey", "band": "AM", "freq": "890", "kind": "talk",
+     "tagline": "News, and the rest of the story", "titles": ["Paul Harvey"], "minLength": 60},
+    {"id": "interviews", "number": 14, "name": "Talk Back", "band": "AM", "freq": "950", "kind": "talk",
+     "tagline": "Interviews with radio's legends", "titles": ["Chuck Schaden Interviews", "Dave Siegel Interviews",
+                                                             "John Dunning Interviews", "Bob Elson Interviews", "The American Showmen"]},
+    {"id": "news", "number": 15, "name": "Newsline", "band": "AM", "freq": "1010", "kind": "talk",
+     "tagline": "Speeches & headlines of the 80s", "titles": ["Ronald Reagan", "Historical News Radio", "History",
+                                                              "All Things Considered", "Border Radio"]},
+    {"id": "bradbury", "number": 16, "name": "Bradbury Hour", "band": "AM", "freq": "1150", "kind": "talk",
+     "tagline": "Ray Bradbury on the radio", "titles": ["Ray Bradbury", "Bradbury Thirteen"]},
+    {"id": "comedy", "number": 17, "name": "Laugh Line", "band": "AM", "freq": "1210", "kind": "talk",
+     "tagline": "Bob & Ray, Dr. Science & BBC comedy", "titles": ["Ask Dr. Science", "In a Nutshell", "Bob and Ray", "Bob & Ray",
+                                                                 "BBC Radio Comedy", "Mel Blanc Show", "Funny You Should Ask"], "minLength": 60},
+    {"id": "mystery", "number": 18, "name": "Night Shadows", "band": "AM", "freq": "1340", "kind": "talk",
+     "tagline": "Mystery & horror after midnight", "titles": ["Cape Cod Radio Mystery Theater", "Midnight", "Chet Chetter",
+                                                              "Haunting Tales", "Black Museum", "Hayward Sanitarium", "BBC Radio horror"]},
+    {"id": "scifi", "number": 19, "name": "Deep Space", "band": "AM", "freq": "1440", "kind": "talk",
+     "tagline": "Science-fiction radio drama", "titles": ["A Canticle for Liebowitz", "Seeing Ear Theater", "Sci-Fi Radio",
+                                                         "Blake's 7", "Doctor Who", "War Of The Worlds", "Moon Over Morocco"]},
+    {"id": "sports", "number": 20, "name": "Sports Desk", "band": "AM", "freq": "1500", "kind": "talk",
+     "tagline": "Big games & the Kentucky Derby", "titles": ["Horse Racing", "Football Games"], "minLength": 60},
+]
+
+
+def default_config(channels=None):
+    return {"channels": [dict(c, enabled=True, pin=[], exclude=[]) for c in (channels or DEFAULT_CHANNELS)]}
 
 
 def _parse_length(v):
@@ -94,7 +179,9 @@ def _clean_title(name, item_title):
 
 
 class FastEngine:
-    def __init__(self, db, https_get, cache_path):
+    def __init__(self, db, https_get, cache_path, key="fast", defaults=None):
+        self.key = key
+        self.defaults = defaults or DEFAULT_CHANNELS
         self.db = db
         self.https_get = https_get
         self.cache_path = cache_path
@@ -112,7 +199,7 @@ class FastEngine:
 
     # ------------------------------------------------------------------ config
     def channels(self):
-        cfg = self.db.data.setdefault("fast", default_config())
+        cfg = self.db.data.setdefault(self.key, default_config(self.defaults))
         return sorted([c for c in cfg["channels"] if c.get("enabled", True)], key=lambda c: c.get("number", 99))
 
     def channel(self, cid):
@@ -124,6 +211,11 @@ class FastEngine:
             return json.loads(r.read().decode("utf-8", "replace"))
 
     def _query(self, ch):
+        if ch.get("recordings"):
+            return "recordings:" + ",".join(ch["recordings"])
+        if ch.get("titles"):
+            names = " OR ".join('title:("' + t.replace('"', '') + '")' for t in ch["titles"])
+            return f"collection:oldtimeradio AND {RADIO_YEARS} AND ({names})"
         cols = " OR ".join(f"collection:{c}" for c in ch.get("collections") or ["classic_tv"])
         q = f"({cols}) AND mediatype:movies AND {LICENSE_FILTER}"
         if ch.get("query"):
@@ -173,6 +265,34 @@ class FastEngine:
         out.sort(key=lambda p: p["title"])
         return out
 
+    def _resolve_recording(self, ident, ch):
+        """One TV News Archive recording -> consecutive 30-minute blocks of the same public MP4."""
+        meta = self._get_json(f"https://archive.org/metadata/{urllib.parse.quote(ident)}")
+        md = meta.get("metadata", {})
+        files = [f for f in meta.get("files", []) if f.get("name", "").lower().endswith(".mp4") and not f.get("private")]
+        if not files:
+            return []                                         # recording is no longer public
+        f = files[0]
+        length = _parse_length(f.get("length"))
+        if length < 60:
+            return []
+        when = ""
+        m = re.search(r":\s*([A-Z][a-z]{2})[a-z]* (\d+), (\d{4})", md.get("title", "") if isinstance(md.get("title"), str) else "")
+        if m:
+            when = f"Recorded {m.group(2)} {m.group(1)} {m.group(3)}"
+        n = max(1, int(round(length / WORLDTV_PART)))
+        part = length / n
+        url = f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(f['name'])}"
+        out = []
+        for k in range(n):
+            title = ch.get("show") or ch["name"]
+            if n > 1:
+                title += f" {k + 1}/{n}"
+            out.append({"title": title[:90], "show": when or ch["name"], "duration": round(part, 1),
+                        "seek": round(k * part, 1), "fileDuration": round(length, 1), "url": url, "item": ident,
+                        "license": "Internet Archive TV News Archive (stream only)", "format": f.get("format", "")})
+        return out
+
     def build_pool(self, ch, force=False):
         cid = ch["id"]
         with self.lock:
@@ -182,6 +302,22 @@ class FastEngine:
                 return
             self.building.add(cid)
         try:
+            if ch.get("recordings"):
+                programs = []
+                for ident in ch["recordings"]:
+                    try:
+                        programs.extend(self._resolve_recording(ident, ch))
+                    except Exception as e:  # noqa: BLE001
+                        print(f"[{self.key}] {cid} {ident}: {e}")
+                with self.lock:
+                    self.pools[cid] = {"fetched": time.time(), "query": self._query(ch), "programs": programs}
+                    if programs:
+                        self.errors.pop(cid, None)
+                    else:
+                        self.errors[cid] = "recording not available"
+                    self._schedules = {k: v for k, v in self._schedules.items() if not k.startswith(cid + "|")}
+                    self._save()
+                return
             docs = self._search(ch)
             rng = random.Random(f"{cid}-{datetime.now():%Y-%W}")
             pins = [d for d in docs if d["identifier"] in set(ch.get("pin") or [])]
@@ -202,13 +338,52 @@ class FastEngine:
                 self._save()
         except Exception as e:  # noqa: BLE001
             self.errors[cid] = str(e)
-            print(f"[fast] {cid}: {e}")
+            print(f"[{self.key}] {cid}: {e}")
         finally:
             with self.lock:
                 self.building.discard(cid)
 
+    def _resolve_audio(self, ident, ch):
+        """MP3 programmes of one Old Time Radio item (some items hold several parts)."""
+        meta = self._get_json(f"https://archive.org/metadata/{urllib.parse.quote(ident)}")
+        md = meta.get("metadata", {})
+        raw = md.get("title") or ident
+        raw = raw[0] if isinstance(raw, list) else str(raw)
+        date = str(md.get("date") or "")[:10]
+        show, title = ch["name"], raw
+        m = re.match(r"(.+?) ((19[89]\d)-\d\d-\d\d)\s*(.*)", raw)
+        if m:
+            show, date, title = m.group(1), m.group(2), (m.group(4) or m.group(1))
+        lic = md.get("licenseurl", "")
+        lic = (lic[0] if lic else "") if isinstance(lic, list) else lic
+        files = [f for f in meta.get("files", []) if f.get("format") in ("VBR MP3", "MP3", "128Kbps MP3", "64Kbps MP3")
+                 and not f.get("private")]
+        best = {}
+        for f in files:                                   # one MP3 per source recording
+            key = re.sub(r"(_vbr|_64kb|_128kb)?\.mp3$", "", f["name"], flags=re.I).lower()
+            if key not in best or f.get("format") == "VBR MP3":
+                best[key] = f
+        parts = sorted(best.values(), key=lambda f: f["name"])
+        out = []
+        for k, f in enumerate(parts):
+            length = _parse_length(f.get("length"))
+            if not (ch.get("minLength", 240) <= length <= ch.get("maxLength", 4 * 3600)):
+                continue
+            t = title if len(parts) == 1 else f"{title} · Part {k + 1}"
+            out.append({"title": t[:90], "show": show[:60], "date": date, "duration": round(length, 1),
+                        "url": f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(f['name'])}",
+                        "item": ident, "license": lic, "format": "mp3"})
+        return out
+
+    def allowed(self, url):
+        """Only stream URLs that belong to a built pool (used by the CDN audio relay)."""
+        with self.lock:
+            return any(p["url"] == url for pool in self.pools.values() for p in pool.get("programs") or [])
+
     def _safe_resolve(self, ident, ch):
         try:
+            if ch.get("titles"):
+                return self._resolve_audio(ident, ch)
             return self._resolve_item(ident, ch)
         except Exception:  # noqa: BLE001
             return []
@@ -248,10 +423,14 @@ class FastEngine:
         end = start + 86400
         rng = random.Random(key)
         out, t, order = [], start, []
+        ch = self.channel(cid) or {}
         while t < end:
             if not order:
                 order = pool[:]
-                rng.shuffle(order)
+                if ch.get("recordings"):
+                    order.reverse()                         # recordings play their parts in order, on a loop
+                else:
+                    rng.shuffle(order)
             p = order.pop()
             out.append(dict(p, start=int(t), end=int(min(t + p["duration"], end))))   # last show is cut at midnight
             t += p["duration"]

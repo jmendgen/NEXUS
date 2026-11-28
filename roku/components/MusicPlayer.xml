@@ -1,46 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Minimalist live-music player with a spectrum display (bands analysed by the NEXUS CDN) -->
+<!-- NEXUS Amp: a late-90s desktop media player skin. Main window (green LCD clock, scrolling title,
+     spectrum analyzer, transport), equalizer, oscilloscope / spectrum visualizer and playlist editor.
+     Spectrum bands are analysed from the recording by the NEXUS CDN. -->
 <component name="MusicPlayer" extends="Group">
   <interface>
     <field id="show" type="assocarray" onChange="onShowSet"/>
     <field id="closed" type="boolean" alwaysNotify="true"/>
   </interface>
   <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="pkg:/components/AmpSkin.brs"/>
   <script type="text/brightscript" uri="MusicPlayer.brs"/>
   <children>
-    <Rectangle width="1280" height="720" color="0x12100DFF"/>
-    <Poster id="photo" translation="[540,0]" width="740" height="360" loadDisplayMode="scaleToZoom" opacity="0.22"/>
-    <Rectangle translation="[540,0]" width="740" height="360" color="0x12100D66"/>
-
-    <Poster id="logo" translation="[80,64]" width="176" height="176" loadDisplayMode="scaleToFit"/>
-    <Label id="band" translation="[284,72]" width="440" color="0xA39883FF" text="GRATEFUL DEAD  ·  LIVE"/>
-    <Label id="date" translation="[284,96]" width="440" color="0xE8DFCFFF"/>
-    <Label id="venue" translation="[284,150]" width="460" wrap="true" maxLines="2" color="0xD5CBB9FF"/>
-    <Rectangle id="srcBg" translation="[284,206]" width="56" height="26" color="0x4A4238FF"/>
-    <Label id="src" translation="[284,206]" width="56" height="26" horizAlign="center" vertAlign="center" color="0xE8DFCFFF"/>
-
-    <Label id="npLabel" translation="[80,268]" width="300" color="0xC8A45CFF" text="NOW PLAYING"/>
-    <Label id="trackTitle" translation="[80,290]" width="640" height="44" color="0xE8DFCFFF"/>
-    <Poster id="pbBg" translation="[80,346]" width="640" height="4" uri="pkg:/images/solid.png" loadDisplayMode="scaleToFill" blendColor="0x4A4238FF"/>
-    <Poster id="pb" translation="[80,346]" width="1" height="4" uri="pkg:/images/solid.png" loadDisplayMode="scaleToFill" blendColor="0xC8A45CFF"/>
-    <Label id="tLeft" translation="[80,358]" width="200" color="0xA39883FF"/>
-    <Label id="tRight" translation="[520,358]" width="200" horizAlign="right" color="0xA39883FF"/>
-    <Label id="state" translation="[280,358]" width="240" horizAlign="center" color="0x6F6657FF"/>
-
-    <Rectangle translation="[770,56]" width="450" height="320" color="0x1E1B17E6"/>
-    <Label id="listHead" translation="[790,68]" width="400" color="0xA39883FF" text="SETLIST"/>
-    <LabelList id="list" translation="[770,96]" itemSize="[450,40]" numRows="7"
-      color="0xD5CBB9FF" focusedColor="0x1E1B17FF" vertFocusAnimationStyle="floatingFocus"
-      focusBitmapUri="pkg:/images/solid.png" focusBitmapBlendColor="0xC8A45CFF"
-      focusFootprintBitmapUri="pkg:/images/solid.png" focusFootprintBlendColor="0x353029FF"/>
-
-    <Group id="spectrum" translation="[80,640]"/>
-    <Label id="specNote" translation="[80,660]" width="560" color="0x6F6657FF"/>
-    <Label id="hint" translation="[640,660]" width="560" horizAlign="right" color="0x6F6657FF"
-      text="OK  PLAY / PAUSE    ·    LEFT / RIGHT  TRACK    ·    BACK"/>
-
+    <Rectangle width="1280" height="720" color="0x0B0B10FF"/>
+    <Poster id="photo" width="1280" height="720" loadDisplayMode="scaleToZoom" opacity="0.10"/>
+    <Group id="desk"/>
+    <LabelList id="list" itemSize="[548,27]" numRows="15" color="0x00E03CFF" focusedColor="0xFFFFFFFF"
+      vertFocusAnimationStyle="floatingFocus"
+      focusBitmapUri="pkg:/images/solid.png" focusBitmapBlendColor="0x1830B0FF"
+      focusFootprintBitmapUri="pkg:/images/solid.png" focusFootprintBlendColor="0x0A1450FF"/>
+    <Label id="hint" translation="[60,690]" width="1160" horizAlign="center" color="0x6A6A80FF"
+      text="OK  PLAY TRACK     ◀ ▶  PREV / NEXT     ▶‖  PAUSE     ◀◀ ▶▶  SEEK     ✱  VISUALIZER     BACK  LIBRARY"/>
     <Audio id="audio"/>
-    <Timer id="tick" duration="0.1" repeat="true"/>
+    <Timer id="tick" duration="0.066" repeat="true"/>
     <Timer id="specRetry" duration="3" repeat="false"/>
   </children>
 </component>
