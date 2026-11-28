@@ -4,7 +4,7 @@ sub init()
     m.shell = m.top.findNode("shell")
     m.overlay = m.top.findNode("overlay")
     m.nav = m.top.findNode("nav")
-    m.views = [m.top.findNode("home"), m.top.findNode("discover"), m.top.findNode("live"), m.top.findNode("retro"), m.top.findNode("news"), m.top.findNode("radio"), m.top.findNode("music"), m.top.findNode("settings")]
+    m.views = [m.top.findNode("home"), m.top.findNode("discover"), m.top.findNode("live"), m.top.findNode("retro"), m.top.findNode("nexustv"), m.top.findNode("radio"), m.top.findNode("music"), m.top.findNode("settings")]
     m.current = 0
     m.details = invalid
     m.player = invalid

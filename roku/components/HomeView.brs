@@ -6,6 +6,7 @@ sub init()
     m.heroTitle = m.top.findNode("heroTitle")
     m.heroMeta = m.top.findNode("heroMeta")
     m.heroGenres = m.top.findNode("heroGenres")
+    m.heroSpark = m.top.findNode("heroSpark")
     m.heroDesc = m.top.findNode("heroDesc")
     m.kicker = m.top.findNode("kicker")
     SetFont(m.heroTitle, 42, true)
@@ -202,9 +203,14 @@ sub showHero(it as Object, kicker as String)
     m.heroMeta.text = MetaLine(it)
     reason = AnyToStr(it.reason)
     if reason <> "" then
+        ' the recommendation mark is an image: the Roku font has no glyph for "✦" and draws a box
+        m.heroSpark.visible = true
+        m.heroGenres.translation = [62, 142]
         m.heroGenres.color = "0xC8A45CFF"
-        m.heroGenres.text = "✦  " + reason
+        m.heroGenres.text = reason
     else
+        m.heroSpark.visible = false
+        m.heroGenres.translation = [40, 142]
         m.heroGenres.color = "0xA39883FF"
         m.heroGenres.text = UCase(JoinArr(it.genres, "  ·  "))
     end if

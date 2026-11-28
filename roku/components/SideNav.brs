@@ -6,7 +6,7 @@ sub init()
         { label: "Discover", icon: "pkg:/images/icon-discover.png", color: m.t.blue },
         { label: "Live", icon: "pkg:/images/icon-live.png", color: m.t.ochre },
         { label: "Retro TV", icon: "pkg:/images/icon-retro.png", color: "0xD9822BFF" },
-        { label: "News TV", icon: "pkg:/images/icon-news.png", color: "0x5B8DB8FF" },
+        { label: "Nexus TV", icon: "pkg:/images/icon-nexustv.png", color: "0xE04A3FFF", idle: "0xB0453CFF" },
         { label: "Radio", icon: "pkg:/images/icon-radio.png", color: "0xE8611AFF" },
         { label: "Music", icon: "pkg:/images/icon-music.png", color: m.t.red },
         { label: "Settings", icon: "pkg:/images/icon-settings.png", color: m.t.olive }
@@ -28,15 +28,17 @@ sub init()
         ic.uri = d.icon
         ic.width = 26
         ic.height = 26
-        ic.translation = [30, 14]
+        ic.translation = [48, 14]                ' icon + label block centred in the 256 px sidebar
         lb = g.createChild("Label")
         lb.text = UCase(d.label)
-        lb.translation = [76, 0]
+        lb.translation = [94, 0]
         lb.height = 54
-        lb.width = 170
+        lb.width = 150
         lb.vertAlign = "center"
         SetFont(lb, 18, true)
-        m.rows.Push({ bg: bg, bar: bar, icon: ic, label: lb, color: d.color })
+        idle = m.t.dim
+        if d.idle <> invalid then idle = d.idle                ' icons that keep their colour (the Nexus TV heart)
+        m.rows.Push({ bg: bg, bar: bar, icon: ic, label: lb, color: d.color, idle: idle })
     end for
     m.top.observeField("selectedIndex", "render")
     render()
@@ -59,7 +61,7 @@ sub render()
             r.icon.blendColor = r.color
             r.label.color = m.t.text
         else
-            r.icon.blendColor = m.t.dim
+            r.icon.blendColor = r.idle
             r.label.color = m.t.muted
         end if
     end for

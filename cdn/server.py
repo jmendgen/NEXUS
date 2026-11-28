@@ -43,6 +43,8 @@ import hls
 import handoff
 import netmon as netmon_mod
 import shaper as shaper_mod
+import agent_connect
+import agent_run
 import fast
 import mkv
 import meter as meter_mod
@@ -95,7 +97,12 @@ class DB:
         self.data.setdefault("youtube", [dict(e) for e in youtube.DEFAULTS])
         self.data.setdefault("stats", {"impressions": {}, "completes": {}, "plays": {}})
         self.data.setdefault("fast", fast.default_config())
-        self.data.setdefault("news", fast.default_config(fast.NEWS_CHANNELS))
+        self.data.pop("news", None)                 # News TV was replaced by Nexus TV
+        self.data.setdefault("nexustv", fast.default_config(fast.NEXUS_CHANNELS))
+        prefixes = {c["id"]: c["excludePrefix"] for c in fast.NEXUS_CHANNELS if c.get("excludePrefix")}
+        for c in self.data["nexustv"]["channels"]:          # configs saved before excludePrefix existed
+            if c["id"] in prefixes and "excludePrefix" not in c:
+                c["excludePrefix"] = prefixes[c["id"]]
         self.data.setdefault("radio", fast.default_config(fast.RADIO_CHANNELS))
         self._rr = 0  # round-robin cursor
 
@@ -119,7 +126,7 @@ class DB:
 
 db = None  # set in main()
 tv = None  # fast.FastEngine, set in main()
-news = None  # fast.FastEngine for News TV (Internet Archive worldTV), set in main()
+nexustv = None  # fast.FastEngine for Nexus TV (Internet Archive computers & tech TV), set in main()
 radio = None  # fast.FastEngine for NEXUS Radio (Internet Archive oldtimeradio, 1980s-90s), set in main()
 CHANNEL_EXTRAS = ("region", "band", "freq", "kind", "tagline")
 music = None  # music.Music, set in main()
@@ -624,21 +631,24 @@ def live_status(ch, base):
     return out
 
 
-def retro_guide(hours):
-    """Upcoming Retro TV programmes per channel, for the MCP agent (get_retro_guide / publish_retro_picks)."""
+def retro_guide(hours, which="retro"):
+    """Upcoming programmes per channel of Retro TV or Nexus TV, for the MCP agent (get_retro_guide / publish_retro_picks)."""
+    eng = nexustv if which == "nexustv" else tv
     now = time.time()
     out = []
-    for c in tv.channels():
+    for c in eng.channels():
         progs = [{"title": p["title"], "show": p.get("show", ""), "start": p["start"], "end": p["end"],
                   "local": time.strftime("%a %H:%M", time.localtime(p["start"])), "minutes": round((p["end"] - p["start"]) / 60)}
-                 for p in tv.programmes_between(c["id"], now, now + hours * 3600) if p["end"] > now]
+                 for p in eng.programmes_between(c["id"], now, now + hours * 3600) if p["end"] > now]
         out.append({"channel": c["id"], "number": c.get("number"), "name": c["name"], "programmes": progs})
     return out
 
 
-def retro_pick(cid, prog):
-    """The agent's pick for a channel if it is this programme (matched by start time)."""
-    p = ((viewers.shared("retroPicks") or {}).get("picks") or {}).get(cid)
+def retro_pick(cid, prog, eng=None):
+    """The agent's pick for a channel if it is this programme (matched by start time).
+    Retro TV and Nexus TV keep separate picks (mcp_recs.PICK_KEYS)."""
+    key = mcp_recs.PICK_KEYS["nexustv"] if eng is not None and eng is nexustv else mcp_recs.PICK_KEYS["retro"]
+    p = ((viewers.shared(key) or {}).get("picks") or {}).get(cid)
     if p and prog and p["start"] == prog.get("start"):
         return p
     return None
@@ -727,6 +737,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_home(q)
             if path == "/mcp":
                 return self.send_json({"error": "This MCP endpoint uses POST (Streamable HTTP, JSON responses)."}, 405)
+            if path == "/api/admin/agents/connect":
+                return self.send_json(self.agent_connect_status())
             if path == "/api/admin/agents":
                 return self.api_agents()
             if path == "/api/catalog":
@@ -786,14 +798,14 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/admin/radio":
                 return self.send_json({"channels": db.data["radio"]["channels"],
                                        "status": {c["id"]: radio.status(c["id"]) for c in db.data["radio"]["channels"]}})
-            if path == "/api/news/epg":
-                return self.api_fast_epg(q, news)
-            m = re.match(r"^/api/news/tune/([^/]+)$", path)
+            if path == "/api/nexustv/epg":
+                return self.api_fast_epg(q, nexustv)
+            m = re.match(r"^/api/nexustv/tune/([^/]+)$", path)
             if m:
-                return self.api_fast_tune(m.group(1), q, news)
-            if path == "/api/admin/news":
-                return self.send_json({"channels": db.data["news"]["channels"],
-                                       "status": {c["id"]: news.status(c["id"]) for c in db.data["news"]["channels"]}})
+                return self.api_fast_tune(m.group(1), q, nexustv)
+            if path == "/api/admin/nexustv":
+                return self.send_json({"channels": db.data["nexustv"]["channels"],
+                                       "status": {c["id"]: nexustv.status(c["id"]) for c in db.data["nexustv"]["channels"]}})
             if path == "/api/admin/fast":
                 return self.send_json({"channels": db.data["fast"]["channels"],
                                        "status": {c["id"]: tv.status(c["id"]) for c in db.data["fast"]["channels"]}})
@@ -933,6 +945,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.error(404, "unknown viewer")
             viewers.reset_parental(vid)
             return self.send_json({"ok": True})
+        if path == "/api/admin/agents/connect":
+            return self.api_agent_connect()
         if path == "/api/admin/agents/clear":
             vid = (q.get("viewer") or [""])[0]
             if viewers.get(vid) is None:
@@ -1129,6 +1143,15 @@ class Handler(BaseHTTPRequestHandler):
         msg = self.read_json()
         if msg is None:
             return self.send_json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}, 400)
+        if db.data["settings"].get("mcpEnabled", True) is False:   # switched off on the admin Agents tab
+            if not isinstance(msg, dict) or msg.get("id") is None:
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            return self.send_json({"jsonrpc": "2.0", "id": msg.get("id"), "error": {
+                "code": -32001, "message": "NEXUS agent connections are switched off. Turn them on in the CDN admin "
+                                           "(Agents tab)."}})
         resp, sid = recs_mcp.handle(msg, self.headers.get("Mcp-Session-Id", ""))
         if resp is None:                              # notifications / responses only
             self.send_response(202)
@@ -1143,6 +1166,55 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Mcp-Session-Id", sid)
         self.end_headers()
         self.wfile.write(body)
+
+    # ---- Agents tab: switch MCP access, connect Claude Desktop / Claude Code (agent_connect.py)
+    def agent_connect_status(self):
+        port = self.server.server_address[1]
+        return {"enabled": db.data["settings"].get("mcpEnabled", True) is not False,
+                "endpoint": agent_connect.endpoint(port),
+                "desktop": agent_connect.desktop_status(port), "code": agent_connect.code_status(port),
+                "run": agent_run.status(),
+                "local": self.client_address[0] in ("127.0.0.1", "::1")}
+
+    def api_agent_connect(self):
+        body = self.read_json() or {}
+        action = str(body.get("action") or "")
+        port = self.server.server_address[1]
+        if action == "test":
+            return self.send_json(dict(agent_connect.self_test(port), status=self.agent_connect_status()))
+        # everything else changes this Mac's settings or apps: only from the Mac itself, not the network
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            m = f"Only from this Mac: open the admin at http://localhost:{port}/admin to change agent connections."
+            return self.send_json({"ok": False, "message": m, "error": m}, 403)
+        try:
+            if action in ("enable", "disable"):
+                with db.lock:
+                    db.data["settings"]["mcpEnabled"] = action == "enable"
+                    db.save()
+                msg = "Agent connections are on." if action == "enable" else \
+                    "Agent connections are off: MCP clients are refused until you turn them on again."
+            elif action == "desktop-add":
+                msg = agent_connect.desktop_connect(port)
+            elif action == "desktop-remove":
+                msg = agent_connect.desktop_disconnect()
+            elif action == "code-add":
+                msg = agent_connect.code_connect(port)
+            elif action == "code-remove":
+                msg = agent_connect.code_disconnect()
+            elif action in ("run-refresh", "run-daily"):    # Claude Code headless, NEXUS tools only (agent_run.py)
+                if db.data["settings"].get("mcpEnabled", True) is False:
+                    raise RuntimeError("Agent connections are off: turn them on first")
+                name = "refresh_recommendations" if action == "run-refresh" else "daily_refresh"
+                text = recs_mcp._prompt(name, {})["messages"][0]["content"]["text"]
+                agent_run.start(name, text, port)
+                msg = "Claude is refreshing the recommendations…" if action == "run-refresh" else \
+                    "Claude is running the daily refresh…"
+            else:
+                return self.error(400, "unknown action")
+        except Exception as e:  # noqa: BLE001
+            return self.send_json({"ok": False, "message": str(e), "status": self.agent_connect_status()})
+        print(f"[agents] {action}: {msg}")
+        return self.send_json({"ok": True, "message": msg, "status": self.agent_connect_status()})
 
     def api_viewer_state(self, q):
         vid = (q.get("viewer") or [""])[0][:64]
@@ -1212,7 +1284,8 @@ class Handler(BaseHTTPRequestHandler):
             log = list(reversed(recs_mcp.log[-60:]))
             clients = list(recs_mcp.clients.values())[-10:]
         self.send_json({"endpoint": self.base + "/mcp", "bridge": os.path.join(ROOT, "mcp_stdio.py"), "viewers": out, "log": log, "clients": clients,
-                        "announcement": viewers.shared("announcement"), "retroPicks": viewers.shared("retroPicks")})   # lets the app drop stale continue-watching entries
+                        "announcement": viewers.shared("announcement"), "retroPicks": viewers.shared("retroPicks"),
+                        "nexustvPicks": viewers.shared("nexustvPicks")})   # lets the app drop stale continue-watching entries
 
     def api_catalog(self, q):
         typ = (q.get("type") or ["all"])[0].lower()
@@ -1484,7 +1557,7 @@ class Handler(BaseHTTPRequestHandler):
             progs = []
             for p in eng.programmes_between(c["id"], start, end):
                 d = self._prog(p)
-                pk = retro_pick(c["id"], p) if eng is tv else None
+                pk = retro_pick(c["id"], p, eng) if eng is tv or eng is nexustv else None
                 if pk:
                     d["pick"] = pk["reason"]
                 progs.append(d)
@@ -1508,7 +1581,7 @@ class Handler(BaseHTTPRequestHandler):
         s = db.data["settings"]
         brk = (q.get("break") or ["0"])[0] == "1"
         ads = []
-        if eng is tv and s.get("adsEnabled", True):          # News TV recordings are never monetised
+        if eng is tv and s.get("adsEnabled", True):          # Nexus TV never carries ads (non-commercial CC licences)
             if brk and s.get("midrollEnabled", True):
                 ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("podSize", 1)))]
             elif not brk and s.get("prerollEnabled", True):
@@ -1928,9 +2001,10 @@ def main():
     threading.Thread(target=music.build, daemon=True).start()
     tv = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "fast_cache.json"))
     tv.warm()
-    global news
-    news = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "news_cache.json"), key="news", defaults=fast.NEWS_CHANNELS)
-    news.warm()
+    global nexustv
+    nexustv = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "nexustv_cache.json"), key="nexustv",
+                              defaults=fast.NEXUS_CHANNELS)
+    nexustv.warm()
     global radio
     radio = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "radio_cache.json"), key="radio", defaults=fast.RADIO_CHANNELS)
     radio.warm()

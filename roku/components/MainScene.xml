@@ -11,8 +11,8 @@
         <DiscoverView id="discover" visible="false"/>
         <LiveView id="live" visible="false"/>
         <RetroView id="retro" visible="false"/>
-        <RetroView id="news" visible="false" api="/api/news" section="News TV" accent="0x5B8DB8FF"
-          subtitle="WORLD TELEVISION  ·  10 STATIONS  ·  INTERNET ARCHIVE TV NEWS ARCHIVE"/>
+        <RetroView id="nexustv" visible="false" api="/api/nexustv" section="Nexus TV" accent="0xE04A3FFF"
+          subtitle="COMPUTERS &amp; TECH TV  ·  1980s – 2010s  ·  10 CHANNELS  ·  INTERNET ARCHIVE"/>
         <RadioView id="radio" visible="false"/>
         <MusicView id="music" visible="false"/>
         <SettingsView id="settings" visible="false"/>

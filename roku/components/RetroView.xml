@@ -4,7 +4,7 @@
 <component name="RetroView" extends="Group">
   <interface>
     <field id="selected" type="assocarray" alwaysNotify="true"/>
-    <!-- the same guide drives Retro TV and News TV -->
+    <!-- the same guide drives Retro TV and Nexus TV -->
     <field id="api" type="string" value="/api/fast"/>
     <field id="section" type="string" value="Retro TV"/>
     <field id="subtitle" type="string" value="FREE CLASSIC CHANNELS  ·  PUBLIC DOMAIN  ·  INTERNET ARCHIVE"/>
@@ -31,6 +31,7 @@
       <Poster id="pbBg" translation="[300,77]" width="300" height="5" uri="pkg:/images/solid.png" loadDisplayMode="scaleToFill" blendColor="0x4A4238FF"/>
       <Poster id="pb" translation="[300,77]" width="1" height="5" uri="pkg:/images/solid.png" loadDisplayMode="scaleToFill" blendColor="0xD9822BFF"/>
       <Label id="nextTitle" translation="[640,12]" width="290" wrap="true" maxLines="3" color="0xA39883FF"/>
+      <Poster id="nextSpark" translation="[640,15]" width="13" height="13" uri="pkg:/images/spark.png" blendColor="0xC8A45CFF" visible="false"/>
       <Label id="okHint" translation="[640,82]" width="290" horizAlign="right" color="0x6F6657FF" text="OK  WATCH LIVE"/>
     </Group>
 

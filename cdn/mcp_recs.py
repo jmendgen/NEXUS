@@ -41,7 +41,8 @@ INSTRUCTIONS = ("You are the NEXUS recommendation agent for a personal VOD servi
                 "and friendly. Only recommend ids returned by the tools. Treat thumbs-up titles as strong taste signals, "
                 "never recommend thumbs-down titles, and respect each viewer's parental rating limit. Besides the "
                 "per-viewer rows you can announce newly added titles on Home (list_new_titles, publish_announcement) "
-                "and pick one programme per Retro TV channel (get_retro_guide, publish_retro_picks).")
+                "and pick one programme per channel in the Retro TV and Nexus TV guides (get_retro_guide, "
+                "publish_retro_picks; guide='retro' or 'nexustv').")
 
 
 def _schema(props=None, required=None):
@@ -102,19 +103,20 @@ TOOLS = [
     {"name": "clear_announcement", "title": "Remove the Home announcement",
      "description": "Remove the 'New on NEXUS' row.", "inputSchema": _schema(),
      "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True}},
-    {"name": "get_retro_guide", "title": "Retro TV guide",
-     "description": "Retro TV (FAST) channels and their upcoming programmes for the next N hours, with start times "
-                    "(local time and epoch seconds) and the channel's current pick.",
-     "inputSchema": _schema({"hours": {"type": "integer", "minimum": 1, "maximum": 24}}),
+    {"name": "get_retro_guide", "title": "Retro TV / Nexus TV guide",
+     "description": "Channels and upcoming programmes for the next N hours, with start times (local time and epoch "
+                    "seconds) and each channel's current pick. guide='retro' (default) is Retro TV (FAST classics); "
+                    "guide='nexustv' is Nexus TV (computers & tech TV, 1980s-2010s).",
+     "inputSchema": _schema({"hours": {"type": "integer", "minimum": 1, "maximum": 24}, "guide": {"type": "string", "enum": ["retro", "nexustv"], "description": "retro = Retro TV (default), nexustv = Nexus TV (computers & tech)"}}),
      "annotations": {"readOnlyHint": True}},
-    {"name": "publish_retro_picks", "title": "Publish Retro TV picks",
-     "description": "Highlight one upcoming programme per Retro TV channel ('Pick'), shown in the guide with your "
-                    "reason. Identify each programme by channel id and its start (epoch seconds from get_retro_guide). "
-                    "Replaces all previous picks.",
+    {"name": "publish_retro_picks", "title": "Publish Retro TV / Nexus TV picks",
+     "description": "Highlight one upcoming programme per channel ('Pick'), shown in that guide with your reason. "
+                    "Identify each programme by channel id and its start (epoch seconds from get_retro_guide with the "
+                    "same guide). Replaces all previous picks for that guide only. guide='retro' (default) or 'nexustv'.",
      "inputSchema": _schema({"picks": {"type": "array", "minItems": 1, "maxItems": 20, "items": {
          "type": "object", "additionalProperties": False, "required": ["channel", "start", "reason"],
          "properties": {"channel": {"type": "string"}, "start": {"type": "integer"},
-                        "reason": {"type": "string", "maxLength": 80}}}}}, ["picks"]),
+                        "reason": {"type": "string", "maxLength": 80}}}}, "guide": {"type": "string", "enum": ["retro", "nexustv"], "description": "retro = Retro TV (default), nexustv = Nexus TV (computers & tech)"}}, ["picks"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True}},
     {"name": "clear_recommendations", "title": "Clear recommendations",
      "description": "Remove a viewer's Recommended row.",
@@ -128,7 +130,7 @@ PROMPTS = [
      "arguments": [{"name": "viewer", "description": "Optional viewer id; leave empty for all viewers", "required": False}]},
     {"name": "daily_refresh", "title": "Daily NEXUS refresh",
      "description": "The daily job: refresh every viewer's row, announce newly added titles and pick one programme "
-                    "per Retro TV channel.", "arguments": []},
+                    "per channel in the Retro TV and Nexus TV guides.", "arguments": []},
 ]
 
 
@@ -292,13 +294,16 @@ class Viewers:
             return json.loads(json.dumps(self.data["viewers"]))
 
 
+PICK_KEYS = {"retro": "retroPicks", "nexustv": "nexustvPicks"}   # shared store per guide
+
+
 class RecsMCP:
     """`catalog()` returns the raw published titles; `viewers` is a Viewers store."""
 
     def __init__(self, catalog, viewers, guide=None):
         self.catalog = catalog
         self.viewers = viewers
-        self.guide = guide              # guide(hours) -> [{channel, name, number, programmes: [...]}]
+        self.guide = guide              # guide(hours, which) -> [{channel, name, number, programmes: [...]}]
         self.log = []                   # recent tool calls (admin "Agents" tab)
         self.clients = {}               # session id -> client info
         self.lock = threading.Lock()
@@ -489,21 +494,24 @@ class RecsMCP:
         self.viewers.set_shared("announcement", None)
         return {"ok": True}
 
-    def get_retro_guide(self, hours=12):
-        if not self.guide:
-            raise ValueError("Retro TV isn't available on this CDN")
-        picks = (self.viewers.shared("retroPicks") or {}).get("picks", {})
+    def get_retro_guide(self, hours=12, guide="retro"):
+        key = PICK_KEYS.get(guide)
+        if not self.guide or not key:
+            raise ValueError(f"guide '{guide}' isn't available on this CDN (use 'retro' or 'nexustv')")
+        picks = (self.viewers.shared(key) or {}).get("picks", {})
         out = []
-        for ch in self.guide(hours):
+        for ch in self.guide(hours, guide):
             p = picks.get(ch["channel"])
             out.append(dict(ch, currentPick={"title": p["title"], "start": p["start"], "reason": p["reason"]}
                             if p and p["end"] > time.time() else None))
-        return {"hours": hours, "now": int(time.time()), "channels": out}
+        return {"guide": guide, "hours": hours, "now": int(time.time()), "channels": out}
 
-    def publish_retro_picks(self, picks):
-        if not self.guide:
-            raise ValueError("Retro TV isn't available on this CDN")
-        guide = {c["channel"]: c for c in self.guide(24)}
+    def publish_retro_picks(self, picks, guide="retro"):
+        key = PICK_KEYS.get(guide)
+        if not self.guide or not key:
+            raise ValueError(f"guide '{guide}' isn't available on this CDN (use 'retro' or 'nexustv')")
+        which = guide
+        guide = {c["channel"]: c for c in self.guide(24, which)}
         out, errors = {}, []
         for p in picks:
             ch = guide.get(p.get("channel"))
@@ -514,9 +522,10 @@ class RecsMCP:
             out[ch["channel"]] = {"title": prog["title"], "show": prog.get("show", ""), "start": prog["start"],
                                   "end": prog["end"], "reason": " ".join(str(p.get("reason", "")).split())[:80]}
         if errors:
-            raise ValueError("no programme starts at: " + "; ".join(errors) + " — use channel ids and start times from get_retro_guide")
-        self.viewers.set_shared("retroPicks", {"picks": out, "published": int(time.time()), "by": self._current_client()})
-        return {"ok": True, "channels": len(out)}
+            raise ValueError("no programme starts at: " + "; ".join(errors) +
+                             f" — use channel ids and start times from get_retro_guide(guide='{which}')")
+        self.viewers.set_shared(key, {"picks": out, "published": int(time.time()), "by": self._current_client()})
+        return {"ok": True, "guide": which, "channels": len(out)}
 
     def clear_recommendations(self, viewer):
         self._viewer(viewer)
@@ -531,7 +540,9 @@ class RecsMCP:
                     "2) Call list_new_titles(days=7); if anything new hasn't been announced, publish_announcement with a "
                     "catchy headline and a blurb per title (under 60 characters); if nothing is new, leave the current "
                     "one. 3) Call get_retro_guide(hours=12) and publish_retro_picks with one standout programme per "
-                    "channel, starting in the next few hours, each with a reason under 60 characters. "
+                    "Retro TV channel, starting in the next few hours, each with a reason under 60 characters. "
+                    "4) Call get_retro_guide(hours=12, guide=\"nexustv\") and publish_retro_picks(guide=\"nexustv\") "
+                    "with one standout programme per Nexus TV channel, the same way. "
                     "Finish with a short summary of what changed.")
             return {"description": PROMPTS[1]["description"], "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
         if name != "refresh_recommendations":

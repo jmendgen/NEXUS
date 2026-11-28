@@ -17,6 +17,7 @@
       <Label id="kicker" translation="[88,34]" width="560" color="0xA39883FF" text="FEATURED"/>
       <Label id="heroTitle" translation="[40,58]" width="600" height="56" color="0xE8DFCFFF"/>
       <Label id="heroMeta" translation="[40,116]" width="600" color="0xC8A45CFF"/>
+      <Poster id="heroSpark" translation="[40,145]" width="15" height="15" uri="pkg:/images/spark.png" blendColor="0xC8A45CFF" visible="false"/>
       <Label id="heroGenres" translation="[40,142]" width="600" color="0xA39883FF"/>
       <Label id="heroDesc" translation="[40,174]" width="540" height="84" wrap="true" maxLines="3" lineSpacing="2" color="0xD5CBB9FF"/>
     </Group>

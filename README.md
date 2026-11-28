@@ -39,7 +39,7 @@ cd cdn && python3 server.py
 * **Layout:** side navigation on the left (1/5, 256 px) with Bauhaus icons (■ Home, ▲ Discover, ● Live) and content on the right (4/5).
 * **Home:** a hero area showing metadata for the focused title, and rows for Continue Watching (saved on the device), the agent's Recommended row, My List, the agent's "Just added" announcement, Popular, Movies, Popular Series, Featured Movies and New Arrivals.
 * **Discover:** four dropdowns: Type (Movie / Series / Livestream), Genre, Director and Actor. Results appear in a poster grid; picking a director or an actor switches to that person's complete filmography (see [Director and actor filmographies](#director-and-actor-filmographies)); titles you don't have can be handed off to Netflix, Prime Video, Disney+ and other channels on the Roku.
-* **Retro TV / News TV:** programme guides (EPG) for free classic channels and ten world TV stations; OK watches live, UP / DOWN flips channels.
+* **Retro TV / Nexus TV:** programme guides (EPG) for free classic channels and ten computer & tech TV channels (1980s–2010s); OK watches live, UP / DOWN flips channels.
 * **Radio:** a Braun-style receiver with 20 stations of 1980s and 1990s music and talk.
 * **Live:** three Kick channels shown as cards (OK plays the selected channel), then a **YouTube Live** row: OK opens that stream in the official YouTube app.
 * **Details:** backdrop, poster, year, runtime, rating, score, resolution, genres, description, director and cast. Play / Resume / From start buttons, plus an episode list for series.
@@ -110,24 +110,39 @@ This line-up was drawn at random from a library of public-domain themes; a fresh
 
 **Admin → Retro TV:** rename, renumber, recolour or disable channels; change the archive collections, search terms and minimum/maximum programme length; **pin** or **exclude** specific archive items by identifier; and **rebuild** a line-up.
 
-## News TV (world channels)
+## Nexus TV (computers & tech, 1980s–2010s)
 
-A second guide in the same style as Retro TV, with ten stations from the Internet Archive
-collection [TV from Around the World](https://archive.org/details/worldTV): teleSUR (Venezuela),
-Belarus TV, NTA (Nigeria), South Sudan TV, TVR International (Romania), Qatar TV, Jordan TV,
-Al Maghribia (Morocco), Canal Algérie and VTV4 (Vietnam).
+A second guide in the same style as Retro TV (red heart in the menu), with ten channels from the
+Internet Archive collection [Computers & Technology Videos](https://archive.org/details/computersandtechvideos):
 
-* The collection holds one public recording per station, captured on 22 January 2014; newer
-  TV News Archive recordings are stream-restricted. Each channel loops its recording, split into
-  30-minute blocks in the guide ("Evening Block 3/6"), and tuning in joins the broadcast at the
-  right point in the file.
-* These are broadcasters' recordings, not public-domain films. They stream straight from
-  archive.org (nothing is downloaded or re-hosted) and News TV never inserts ads.
-* The line-up lives in `NEWS_CHANNELS` in `cdn/fast.py` (copied into `db.json` → `news` on first
-  run). It uses the same engine as Retro TV: `/api/news/epg`, `/api/news/tune/<id>` and
-  `/api/admin/news`. A channel whose recording disappears shows "Recording unavailable".
-* The Roku side reuses `RetroView` with different `api`, `section`, `subtitle` and `accent`
-  fields (see `MainScene.xml`).
+| # | Channel | Years | From |
+|---|---|---|---|
+| 1 | Chronicles '80s | 1983–1989 | *Computer Chronicles* (episodes dated in the 1980s) |
+| 2 | Chronicles '90s | 1990–2002 | *Computer Chronicles* |
+| 3 | Net Cafe | 1996–2002 | *Net Cafe*, the early web |
+| 4 | Bulletin Board | 1980s computing | *BBS: The Documentary* interviews + KansasFest (Apple II) talks |
+| 5 | DL.TV | 2005–2009 | *DL.TV* |
+| 6 | Cranky Geeks | 2006–2010 | *Cranky Geeks* |
+| 7 | Diggnation | 2005–2012 | *Diggnation* |
+| 8 | Hak5 | 2005–2013 | *Hak5* |
+| 9 | Ben Heck Show | 2010–2014 | *The Ben Heck Show* |
+| 10 | Tech News Today | 2010–2016 | *Tech News Today* |
+
+* **Licences:** Nexus TV never inserts ads and streams straight from archive.org (nothing is downloaded
+  or re-hosted). Channels 4–10 only take items with a Creative Commons licence; most are BY-NC-SA, which
+  is fine without ads. *Computer Chronicles* and *Net Cafe* come from the collection the Internet Archive
+  runs with the shows' producer. Uploads of broadcast series without a licence (BBC micro programmes,
+  *Bad Influence!*, G4) are left out. Retro TV keeps its stricter rule (public domain or commercial-use
+  CC only), because it carries ads.
+* **Guide:** each channel picks 50–70 episodes (weekly reshuffle, most-watched first), 19–44 hours per
+  channel. The guide shows the episode name and "Series · year", e.g. *Battle of the Browsers ·
+  Computer Chronicles · 1997*. Arabic-subtitled duplicates of *Computer Chronicles* are skipped.
+* The line-up lives in `NEXUS_CHANNELS` in `cdn/fast.py` (copied into `db.json` → `nexustv` on first
+  run). Channel fields: `collections`, `years`, `licence` (`cc` or `collection`), `series`,
+  `excludePrefix` (skip identifiers starting with it), `minLength` / `maxLength`, `items`, `perShow`. It uses the same engine as Retro TV:
+  `/api/nexustv/epg`, `/api/nexustv/tune/<id>` and `/api/admin/nexustv`.
+* The Roku side reuses `RetroView` with different `api`, `section`, `subtitle` and `accent` fields
+  (see `MainScene.xml`).
 
 ## Radio (1980s & 1990s)
 
@@ -243,12 +258,22 @@ The CDN has an **MCP server** at `http://localhost:8787/mcp` (Streamable HTTP, J
 
 Then ask *"Refresh the NEXUS recommendations"*, or use the server's `refresh_recommendations` or `daily_refresh` prompt.
 
+**Connecting from the admin page** (Agents tab → Recommendation agent, `cdn/agent_connect.py`):
+
+* **Agent connections On / Off:** while off, the CDN refuses every MCP client with "NEXUS agent connections are switched off", so nothing can read viewers or publish rows. The setting is saved (`settings.mcpEnabled`).
+* **Claude Desktop → Connect / Update / Remove:** writes the `nexus` entry in `~/Library/Application Support/Claude/claude_desktop_config.json` (the stdio bridge pointed at `http://localhost:8787/mcp`) and keeps the previous file as `claude_desktop_config.json.nexus-backup`. Quit Claude Desktop (⌘Q) and reopen it afterwards.
+* **Claude Code → Connect / Remove:** runs `claude mcp add --scope user --transport http nexus http://localhost:8787/mcp` (or `mcp remove`), so every new Claude Code session has the NEXUS tools. The `claude` command is taken from PATH or from the Claude desktop app. The status also shows a setting that only this project has.
+* **Test connection:** does the MCP handshake the way a client does and reports the tool count.
+* **Refresh recommendations now / Run daily refresh:** runs Claude Code headless on this Mac with the server's `refresh_recommendations` or `daily_refresh` prompt (`cdn/agent_run.py`). The run is locked down: no built-in tools (`--tools ""`), only this CDN's MCP server (`--mcp-config … --strict-mcp-config`), and only its tools allowed (`--allowedTools mcp__nexus`). So it can read viewers, the catalogue and the guides and publish rows, picks and the announcement, nothing else. It uses the Claude account signed in to Claude Code on this Mac; the first time, run `claude` in Terminal, type `/login` and sign in (the page shows the exact command). One run at a time; the result, duration and cost show under the buttons.
+* These buttons change apps on the Mac, so the CDN accepts them only from the Mac itself (`http://localhost:8787/admin`), never from another device on the network.
+* The stdio bridge retries for 30 s while the CDN is unreachable, so a CDN restart doesn't make Claude Desktop drop the NEXUS tools.
+
 **Tools:**
 * **Per viewer:** `list_viewers`, `get_viewer_profile` (history, finished / in progress / abandoned, thumbs up/down, My List, parental limit, genre and director affinity), `search_catalog` (with `exclude_finished_by` it also drops thumbs-down titles and titles above the viewer's limit), `get_title`, `get_trending`, `publish_recommendations` (validates every id and refuses titles above the viewer's limit), `clear_recommendations`.
 * **Home announcement:** `list_new_titles` (added in the last N days, and whether each is already announced), `publish_announcement` (a "New on NEXUS" row on every viewer's Home with a blurb per title, shown for 7 days by default, banner kicker JUST ADDED), `clear_announcement`.
-* **Retro TV picks:** `get_retro_guide` (upcoming programmes per channel), `publish_retro_picks` (one programme per channel, matched by its start time). Picks show as ✦ in the guide and with the reason in the info panel, and expire when the programme ends.
+* **Retro TV and Nexus TV picks:** `get_retro_guide` (upcoming programmes per channel), `publish_retro_picks` (one programme per channel, matched by its start time). Both take `guide`: `retro` (default) or `nexustv`. Each guide keeps its own picks, so publishing one doesn't replace the other. Picks show as ✦ in the guide and with the reason in the info panel, and expire when the programme ends. The `daily_refresh` prompt covers both guides. MCP clients load the tool list when they connect, so reconnect (or restart Claude Desktop) to see the `guide` option.
 
-**Daily refresh:** the CDN never runs an AI, so the schedule lives in the client. A Claude scheduled task, **NEXUS daily recommendations refresh** (`~/.claude/scheduled-tasks/nexus-daily-refresh/`), runs every morning at about 06:00: it refreshes every viewer's row, announces anything new from the past week and sets Retro TV picks. It runs while the Claude app is open (or on its next launch) and needs the CDN running. Edit or run it from **Scheduled** in the Claude sidebar.
+**Daily refresh:** the CDN never runs an AI, so the schedule lives in the client. A Claude scheduled task, **NEXUS daily recommendations refresh** (`~/.claude/scheduled-tasks/nexus-daily-refresh/`), runs every morning at about 06:00: it refreshes every viewer's row, announces anything new from the past week and sets Retro TV picks (the task predates Nexus TV; add a `guide="nexustv"` step to it, or run the `daily_refresh` prompt, which covers both). It runs while the Claude app is open (or on its next launch) and needs the CDN running. Edit or run it from **Scheduled** in the Claude sidebar.
 
 **Where the data comes from:** each Roku gets a viewer id on first launch (stored in its registry). While a film or episode plays, the app reports progress to `POST /api/watch` every 30 s, on BACK and when it finishes; history is kept in `cdn/data/viewers.json`. Home re-checks every 20 s, so a newly published row appears without restarting the app.
 

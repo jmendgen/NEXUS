@@ -197,7 +197,16 @@ sub render()
                     lab.vertAlign = "center"
                     lab.text = AnyToStr(p.title)
                     if p.pick <> invalid then
-                        lab.text = "✦ " + lab.text        ' the recommendation agent's pick for this channel
+                        ' the recommendation agent's pick for this channel: diamond image (the Roku font has
+                        ' no glyph for "✦") plus a gold line along the top of the cell
+                        sp = g.createChild("Poster")
+                        sp.uri = "pkg:/images/spark.png"
+                        sp.width = 12
+                        sp.height = 12
+                        sp.translation = [x0 + 10, Int((m.rowH - 6) / 2) - 6]
+                        sp.blendColor = m.t.ochre
+                        lab.translation = [x0 + 28, 0]
+                        lab.width = x1 - x0 - 38
                         mark = g.createChild("Rectangle")
                         mark.translation = [x0 + 2, 0]
                         mark.width = x1 - x0 - 4
@@ -266,11 +275,12 @@ sub renderInfo(now as Dynamic)
         if pick = invalid and p.pick <> invalid and EpochOf(p.end) > now then pick = p
     end for
     nt = m.top.findNode("nextTitle")
+    m.top.findNode("nextSpark").visible = (pick <> invalid)
     if pick <> invalid then
         when = "ON NOW"
         if EpochOf(pick.start) > now then when = hhmm(pick.start)
         nt.color = m.t.ochre
-        nt.text = "✦ PICK  " + when + "  ·  " + AnyToStr(pick.title) + Chr(10) + AnyToStr(pick.pick)
+        nt.text = "     PICK  " + when + "  ·  " + AnyToStr(pick.title) + Chr(10) + AnyToStr(pick.pick)   ' room for the diamond
     else if nxt <> invalid then
         nt.color = m.t.muted
         nt.text = "NEXT  " + hhmm(nxt.start) + Chr(10) + AnyToStr(nxt.title)

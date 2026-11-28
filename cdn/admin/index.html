@@ -81,7 +81,10 @@
   .presets{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0} .presets .btn{padding:5px 10px;font-size:11px}
   .stair{display:grid;grid-template-columns:1fr 1fr;gap:0 10px} .stair label{margin-top:6px} .stair input{padding:5px 8px}
   #labLive div{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:4px 0;font-size:13px} #labLive span{color:var(--muted)}
-  .legend{font-size:11px;color:var(--muted)} .legend em{font-style:normal;display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px 0 10px}
+  .legend{font-size:11px;color:var(--muted)}
+  .acrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:5px 0} .acrow b{min-width:118px}
+  .acbtns{margin-left:auto;display:flex;gap:6px} .acrow .btn{padding:4px 12px;font-size:11px}
+  #acToggle.on{background:#7fae5a;color:#1e1b17;border-color:#7fae5a} #acToggle.off{background:var(--red);color:var(--text);border-color:var(--red)} .legend em{font-style:normal;display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px 0 10px}
   .hidden{display:none}
 </style>
 </head>
@@ -339,16 +342,32 @@
     <h2>Recommendation agent · MCP</h2>
     <p class="muted">The CDN exposes an MCP server. Connect any MCP client (Claude Code, Claude Desktop…) and ask it to refresh recommendations; it reads each viewer's watch history and the catalogue, then publishes the <b>Recommended for you</b> row shown first on Home (the app picks it up within 20 s).</p>
     <table>
-      <tr><td style="width:160px">Endpoint</td><td><code id="agEndpoint"></code></td></tr>
+      <tr><td style="width:160px">Agent connections</td><td>
+        <button id="acToggle" class="btn ghost" onclick="agentAction(AC.enabled ? 'disable' : 'enable')">…</button>
+        <span id="acState" class="muted" style="margin-left:10px"></span></td></tr>
+      <tr><td>Connect Claude</td><td>
+        <div class="acrow"><b>Claude Desktop</b> <span id="acDesk" class="muted"></span>
+          <span class="acbtns"><button class="btn ghost" id="acDeskAdd" onclick="agentAction('desktop-add')">Connect</button>
+          <button class="btn ghost" id="acDeskDel" onclick="agentAction('desktop-remove')">Remove</button></span></div>
+        <div class="acrow"><b>Claude Code</b> <span id="acCode" class="muted"></span>
+          <span class="acbtns"><button class="btn ghost" id="acCodeAdd" onclick="agentAction('code-add')">Connect</button>
+          <button class="btn ghost" id="acCodeDel" onclick="agentAction('code-remove')">Remove</button></span></div>
+        <div class="acrow"><button class="btn ghost" onclick="agentAction('test')">Test connection</button>
+          <span id="acMsg" class="muted" style="margin-left:10px"></span></div></td></tr>
+      <tr><td>Endpoint</td><td><code id="agEndpoint"></code></td></tr>
       <tr><td>Claude Code</td><td><code id="agCC"></code></td></tr>
       <tr><td>Claude Desktop</td><td><code id="agCD"></code></td></tr>
-      <tr><td>Then ask</td><td><code>Refresh the NEXUS recommendations</code> <span class="muted">(or use the <i>refresh_recommendations</i> prompt)</span></td></tr>
+      <tr><td>Then ask</td><td><code>Refresh the NEXUS recommendations</code> <span class="muted">(or use the <i>refresh_recommendations</i> prompt)</span>
+        <div class="acrow" style="margin-top:6px"><button class="btn" id="arRefresh" onclick="agentAction('run-refresh')">Refresh recommendations now</button>
+          <button class="btn ghost" id="arDaily" onclick="agentAction('run-daily')">Run daily refresh</button>
+          <span class="muted" style="font-size:12px">Runs Claude on this Mac with only the NEXUS tools</span></div>
+        <div id="arState" class="muted" style="white-space:pre-wrap;font-size:12px;margin-top:4px"></div></td></tr>
       <tr><td>Clients seen</td><td id="agClients" class="muted">–</td></tr>
     </table>
   </div>
   <div class="grid2">
     <div class="card"><h2>Viewers &amp; published rows</h2><div id="agViewers"></div></div>
-    <div class="card"><h2>Home announcement &amp; Retro TV picks</h2><div id="agShared"></div></div>
+    <div class="card"><h2>Home announcement &amp; TV picks</h2><div id="agShared"></div></div>
     <div class="card"><h2>Agent activity</h2><table><thead><tr><th>Time</th><th>Client</th><th>Tool</th><th>Arguments</th></tr></thead><tbody id="agLog"></tbody></table></div>
   </div>
 </section>
@@ -933,7 +952,7 @@ async function pollAgents() {
   const ep = location.origin + '/mcp';
   $('agEndpoint').textContent = ep;
   $('agCC').textContent = 'claude mcp add --transport http nexus ' + ep;
-  $('agCD').textContent = 'python3 ' + (d.bridge || 'cdn/mcp_stdio.py') + ' ' + ep + '   (as a local MCP server command)';
+  $('agCD').textContent = 'python3 "' + (d.bridge || 'cdn/mcp_stdio.py') + '" ' + ep + '   (as a local MCP server command)';   // quoted: the path may contain spaces
   $('agClients').innerHTML = d.clients.length ? d.clients.slice().reverse().map(c => esc(c.name) + ' <span class="muted">· connected ' + ago(c.since) + '</span>').join('<br>') : 'No MCP client has connected yet.';
   $('agViewers').innerHTML = d.viewers.length ? d.viewers.map(v => `
     <div style="border-top:1px solid var(--line);padding:10px 0">
@@ -947,7 +966,7 @@ async function pollAgents() {
         <ol style="margin:6px 0 0 18px;padding:0">${v.recs.items.map(i => `<li>${esc(i.title)} <span class="muted">— ${esc(i.reason)}</span></li>`).join('')}</ol></div>`
         : '<div class="muted">No recommendations published yet.</div>'}
     </div>`).join('') : '<p class="muted">No viewers yet — play something in the app and its watch history appears here.</p>';
-  const a = d.announcement, rp = (d.retroPicks || {}).picks || {};
+  const a = d.announcement, rp = (d.retroPicks || {}).picks || {}, np = (d.nexustvPicks || {}).picks || {};
   $('agShared').innerHTML = (a && a.expires * 1000 > Date.now()
       ? `<div><span class="pill">${esc(a.by || 'agent')}</span> <b>${esc(a.headline)}</b> <span class="muted">· ${ago(a.published)} · shown until ${new Date(a.expires * 1000).toLocaleDateString()}</span>
          <ol style="margin:6px 0 0 18px;padding:0">${a.items.map(i => `<li>${esc(((DB || {}).titles || []).find(t => t.id === i.id)?.title || i.id)} <span class="muted">— ${esc(i.reason)}</span></li>`).join('')}</ol></div>`
@@ -955,7 +974,11 @@ async function pollAgents() {
     + (Object.keys(rp).length
       ? `<div style="margin-top:10px"><b>Retro TV picks</b> <span class="muted">· ${ago(d.retroPicks.published)}</span><ul style="margin:6px 0 0 18px;padding:0">${Object.entries(rp).map(([c, p]) =>
           `<li>${esc(c)}: ${esc(p.title)} <span class="muted">at ${new Date(p.start * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})} — ${esc(p.reason)}</span></li>`).join('')}</ul></div>`
-      : '<p class="muted">No Retro TV picks yet. The agent adds them with publish_retro_picks.</p>');
+      : '<p class="muted">No Retro TV picks yet. The agent adds them with publish_retro_picks.</p>')
+    + (Object.keys(np).length
+      ? `<div style="margin-top:10px"><b>Nexus TV picks</b> <span class="muted">· ${ago(d.nexustvPicks.published)}</span><ul style="margin:6px 0 0 18px;padding:0">${Object.entries(np).map(([c, p]) =>
+          `<li>${esc(c)}: ${esc(p.title)} <span class="muted">at ${new Date(p.start * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})} — ${esc(p.reason)}</span></li>`).join('')}</ul></div>`
+      : '<p class="muted">No Nexus TV picks yet. The agent adds them with publish_retro_picks(guide="nexustv").</p>');
   $('agLog').innerHTML = d.log.length ? d.log.map(l => `<tr><td>${new Date(l.t * 1000).toLocaleTimeString()}</td><td>${esc(l.client)}</td><td>${l.ok ? '' : '<span class="warn">✗</span> '}${esc(l.tool)}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.error || JSON.stringify(l.args))}">${esc(l.error || JSON.stringify(l.args))}</td></tr>`).join('')
     : '<tr><td colspan="4" class="muted">No tool calls yet.</td></tr>';
 }
@@ -964,7 +987,50 @@ async function resetParental(v) {
   await api('POST', '/api/admin/viewers/reset-parental?viewer=' + encodeURIComponent(v)); toast('Parental controls reset'); pollAgents();
 }
 async function clearRecs(v) { await api('POST', '/api/admin/agents/clear?viewer=' + encodeURIComponent(v)); toast('Recommendations cleared'); pollAgents(); }
-function startAgents() { stopAgents(); pollAgents(); agTimer = setInterval(pollAgents, 3000); }
+// ---------- connect Claude (agent_connect.py on the CDN)
+let AC = {enabled: true};
+function paintConnect(st) {
+  if (!st) return;
+  AC = st;
+  $('acToggle').textContent = st.enabled ? 'On' : 'Off';
+  $('acToggle').className = 'btn ghost ' + (st.enabled ? 'on' : 'off');
+  $('acState').textContent = st.enabled ? 'MCP clients may connect and publish rows' : 'MCP clients are refused until you turn this on';
+  const d = st.desktop, c = st.code;
+  $('acDesk').textContent = !d.installed ? 'not installed on this Mac'
+    : d.connected ? (d.current ? '✓ ' + d.note + ' (restart Claude Desktop after changes)' : '⚠ ' + d.note + '. Connect updates it')
+    : 'not connected';
+  $('acDeskAdd').textContent = d.connected && !d.current ? 'Update' : 'Connect';
+  $('acDeskAdd').disabled = !d.installed || (d.connected && d.current); $('acDeskDel').disabled = !d.connected;
+  $('acCode').textContent = !c.cli && !c.connected ? 'claude command not found'
+    : c.user.connected ? '✓ connected for all sessions' + (c.current ? '' : ' (older address: Connect updates it)')
+    : c.project.connected ? '✓ connected for this project only' : 'not connected';
+  $('acCodeAdd').disabled = !c.cli || (c.user.connected && c.current); $('acCodeDel').disabled = !c.cli || !c.user.connected;
+  if (!st.local) $('acMsg').textContent = 'Changes work only from this Mac: open http://localhost:' + location.port + '/admin';
+  paintRun(st.run || {});
+}
+let runTimer = null;
+function paintRun(r) {
+  const busy = r.state === 'running';
+  $('arRefresh').disabled = busy || !AC.enabled || !AC.code.cli;
+  $('arDaily').disabled = $('arRefresh').disabled;
+  const label = r.prompt === 'daily_refresh' ? 'Daily refresh' : 'Refresh';
+  const cost = r.costUsd ? ' · ' + '$' + r.costUsd.toFixed(2) : '';
+  $('arState').textContent = busy ? '⏳ ' + label + ' running… ' + (r.elapsed || 0) + ' s (usually 1–3 minutes)'
+    : r.state === 'done' ? '✓ ' + label + ' finished ' + ago(r.finished) + ' in ' + r.seconds + ' s' + cost + '\n' + (r.result || '')
+    : r.state === 'error' ? '✗ ' + label + ' failed: ' + (r.result || '') : '';
+  clearTimeout(runTimer);
+  if (busy) runTimer = setTimeout(async () => { await loadConnect(); if (AC.run && AC.run.state !== 'running') pollAgents(); }, 2000);
+}
+async function loadConnect() { try { paintConnect(await api('GET', '/api/admin/agents/connect')); } catch (e) {} }
+async function agentAction(action) {
+  $('acMsg').textContent = action === 'test' ? 'Testing…' : 'Working…';
+  try {
+    const r = await api('POST', '/api/admin/agents/connect', {action});
+    $('acMsg').textContent = (r.ok ? '✓ ' : '✗ ') + r.message; paintConnect(r.status);
+  } catch (e) { $('acMsg').textContent = '✗ ' + e.message; loadConnect(); }
+}
+
+function startAgents() { stopAgents(); loadConnect(); pollAgents(); agTimer = setInterval(pollAgents, 3000); }
 function stopAgents() { if (agTimer) clearInterval(agTimer); agTimer = null; }
 
 // ---------- media & stats

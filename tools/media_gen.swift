@@ -180,14 +180,21 @@ func navIcons() {
     c.move(to: CGPoint(x: 24, y: 15)); c.addLine(to: CGPoint(x: 33, y: 5)); c.strokePath()
     fill(c, 0xFFFFFF, CGRect(x: 14, y: 24, width: 20, height: 10))
     save(c, "\(rokuImages)/icon-retro.png")
-    // News TV: globe (outline, equator, meridian) for world channels
-    c = makeContext(s, s); c.setStrokeColor(rgb(0xFFFFFF)); c.setLineWidth(4)
-    c.addEllipse(in: CGRect(x: 6, y: 6, width: 36, height: 36)); c.strokePath()
-    c.setLineWidth(3)
-    c.addEllipse(in: CGRect(x: 16, y: 7, width: 16, height: 34)); c.strokePath()
-    c.move(to: CGPoint(x: 7, y: 24)); c.addLine(to: CGPoint(x: 41, y: 24)); c.strokePath()
-    c.move(to: CGPoint(x: 10, y: 15)); c.addLine(to: CGPoint(x: 38, y: 15)); c.move(to: CGPoint(x: 10, y: 33)); c.addLine(to: CGPoint(x: 38, y: 33)); c.strokePath()
-    save(c, "\(rokuImages)/icon-news.png")
+    // Recommendation mark: four-pointed diamond star (the agent's picks and reasons), tinted gold in-app.
+    // Drawn as an image because the Roku system font has no glyph for U+2726 and shows a box.
+    c = makeContext(32, 32)
+    let star = CGMutablePath(), cx: CGFloat = 16, cy: CGFloat = 16, r: CGFloat = 15, k: CGFloat = 4.2
+    star.move(to: CGPoint(x: cx, y: cy - r))
+    star.addQuadCurve(to: CGPoint(x: cx + r, y: cy), control: CGPoint(x: cx + k, y: cy - k))
+    star.addQuadCurve(to: CGPoint(x: cx, y: cy + r), control: CGPoint(x: cx + k, y: cy + k))
+    star.addQuadCurve(to: CGPoint(x: cx - r, y: cy), control: CGPoint(x: cx - k, y: cy + k))
+    star.addQuadCurve(to: CGPoint(x: cx, y: cy - r), control: CGPoint(x: cx - k, y: cy - k))
+    star.closeSubpath()
+    c.setFillColor(rgb(0xFFFFFF)); c.addPath(star); c.fillPath()
+    save(c, "\(rokuImages)/spark.png")
+    // Nexus TV: heart (same shape as the intro heart), tinted red in-app
+    c = makeContext(s, s); c.setFillColor(rgb(0xFFFFFF)); c.addPath(heartPath(24, 25, 38)); c.fillPath()
+    save(c, "\(rokuImages)/icon-nexustv.png")
     // Radio: Braun-style receiver (rounded body, grille dots, tuning line)
     c = makeContext(s, s); c.setStrokeColor(rgb(0xFFFFFF)); c.setLineWidth(4)
     c.addPath(CGPath(roundedRect: CGRect(x: 4, y: 11, width: 40, height: 28), cornerWidth: 7, cornerHeight: 7, transform: nil)); c.strokePath()

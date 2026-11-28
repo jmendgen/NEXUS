@@ -19,6 +19,8 @@ from datetime import datetime, timedelta
 
 # public domain or Creative Commons, but never NonCommercial (these channels carry ads)
 LICENSE_FILTER = "(licenseurl:*publicdomain* OR licenseurl:*creativecommons*) AND NOT licenseurl:*-nc*"
+# Nexus TV (no ads): any Creative Commons licence, non-commercial ones included
+LICENSE_CC_ANY = "(licenseurl:*publicdomain* OR licenseurl:*creativecommons*)"
 UA = "NexusCDN/1.0 (personal media server; Internet Archive public-domain FAST channels)"
 POOL_TTL = 7 * 86400
 PREFERRED_FORMATS = ["h.264", "h.264 IA", "512Kb MPEG4", "MPEG4"]
@@ -57,32 +59,45 @@ DEFAULT_CHANNELS = [
 ]
 
 
-# News TV: ten stations from the Internet Archive "TV from Around the World" collection
-# (archive.org/details/worldTV). Each channel loops its one public recording (22 January 2014),
-# split into 30-minute guide blocks. These are broadcasters' recordings, not public domain:
-# they are streamed straight from archive.org, never stored or re-hosted, and carry no ads.
-WORLDTV_PART = 1800
-NEWS_CHANNELS = [
-    {"id": "telesur", "number": 1, "name": "teleSUR", "region": "Venezuela · Spanish", "color": "0xB1060FFF",
-     "recordings": ["TELESUR_20140122_190000_Telesur_Noticias"], "show": "Telesur Noticias"},
-    {"id": "belarus", "number": 2, "name": "Belarus TV", "region": "Belarus · Russian", "color": "0x3E7C59FF",
-     "recordings": ["BELARUSTV_20140122_190000_News"], "show": "News"},
-    {"id": "nta", "number": 3, "name": "NTA Nigeria", "region": "Nigeria · English", "color": "0x2F8F4EFF",
-     "recordings": ["NTA_20140122_180000_English_Programming_From_Nigeria"], "show": "Evening Block"},
-    {"id": "ssudan", "number": 4, "name": "South Sudan TV", "region": "South Sudan · English", "color": "0x46637FFF",
-     "recordings": ["SOUTHERNSUDAN_20140122_180000_English_Programming_from_Sudan"], "show": "Evening Block"},
-    {"id": "tvri", "number": 5, "name": "TVR International", "region": "Romania · Romanian", "color": "0x2D5DA8FF",
-     "recordings": ["TVRI_20140122_180000_Romanian_Programming"], "show": "Evening Block"},
-    {"id": "qatar", "number": 6, "name": "Qatar TV", "region": "Qatar · Arabic", "color": "0x8A1538FF",
-     "recordings": ["QATARTV_20140122_180000_Arabic_Programming_From_Qatar"], "show": "Evening Block"},
-    {"id": "jordan", "number": 7, "name": "Jordan TV", "region": "Jordan · Arabic & French", "color": "0xC8A45CFF",
-     "recordings": ["JORDANTV_20140122_180000_Arabic_and_French_Programming"], "show": "Evening Block"},
-    {"id": "maghribia", "number": 8, "name": "Al Maghribia", "region": "Morocco · Arabic & French", "color": "0xC1272DFF",
-     "recordings": ["ALMAGHRIBIA_20140122_180000_Arabic_and_French_Programming"], "show": "Evening Block"},
-    {"id": "algerie", "number": 9, "name": "Canal Algérie", "region": "Algeria · French & Arabic", "color": "0x5E8C8AFF",
-     "recordings": ["CANALALGERIE_20140122_180000_Arabic_and_French_programming"], "show": "Evening Block"},
-    {"id": "vtv4", "number": 10, "name": "VTV4", "region": "Vietnam · international", "color": "0xD9822BFF",
-     "recordings": ["VTV4_20140122_190000"], "show": "VTV4 overnight"},
+WORLDTV_PART = 1800        # "recordings" channels: one long TV News Archive file split into 30-minute blocks
+
+
+# Nexus TV: ten channels of computer & tech television from the Internet Archive collection
+# "Computers & Technology Videos" (archive.org/details/computersandtechvideos), 1980s to 2010s.
+# Streamed from archive.org without ads. "licence": "cc" accepts any Creative Commons licence
+# (most of these shows are BY-NC-SA, fine without ads); "collection" trusts a collection the
+# Internet Archive runs with the show's producer (Computer Chronicles, Net Cafe).
+NEXUS_CHANNELS = [
+    {"id": "chron80", "series": "Computer Chronicles", "number": 1, "name": "Chronicles '80s", "region": "1983–1989 · Computer Chronicles",
+     "color": "0xD7263DFF", "collections": ["computerchronicles"], "licence": "collection",
+     "years": [1983, 1989], "excludePrefix": "ar_", "minLength": 900, "maxLength": 2400, "items": 70, "perShow": 1},
+    {"id": "chron90", "series": "Computer Chronicles", "number": 2, "name": "Chronicles '90s", "region": "1990–2002 · Computer Chronicles",
+     "color": "0xC8A45CFF", "collections": ["computerchronicles"], "licence": "collection",
+     "years": [1990, 2002], "excludePrefix": "ar_", "minLength": 900, "maxLength": 2400, "items": 70, "perShow": 1},
+    {"id": "netcafe", "series": "Net Cafe", "number": 3, "name": "Net Cafe", "region": "1996–2002 · the early web",
+     "color": "0x46637FFF", "collections": ["netcafe"], "licence": "collection",
+     "minLength": 900, "maxLength": 2400, "items": 70, "perShow": 1},
+    {"id": "bbs", "series": "Retro computing", "number": 4, "name": "Bulletin Board", "region": "1980s computing · BBS & Apple II",
+     "color": "0x7A7A52FF", "collections": ["bbs_documentary", "kansasfest"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 50, "perShow": 2},
+    {"id": "dltv", "series": "DL.TV", "number": 5, "name": "DL.TV", "region": "2005–2009 · digital life",
+     "color": "0x5E8C8AFF", "collections": ["dl-tv"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 60, "perShow": 1},
+    {"id": "cranky", "series": "Cranky Geeks", "number": 6, "name": "Cranky Geeks", "region": "2006–2010 · tech panel",
+     "color": "0xD9822BFF", "collections": ["crankygeeks"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 60, "perShow": 1},
+    {"id": "digg", "series": "Diggnation", "number": 7, "name": "Diggnation", "region": "2005–2012 · web culture",
+     "color": "0x2D5DA8FF", "collections": ["diggnationseries"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 60, "perShow": 1},
+    {"id": "hak5", "series": "Hak5", "number": 8, "name": "Hak5", "region": "2005–2013 · hacking & DIY",
+     "color": "0x3E7C59FF", "collections": ["hak5show"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 60, "perShow": 1},
+    {"id": "benheck", "series": "The Ben Heck Show", "number": 9, "name": "Ben Heck Show", "region": "2010–2014 · hardware hacks",
+     "color": "0xB4553CFF", "collections": ["benheckshow"], "licence": "cc",
+     "minLength": 300, "maxLength": 3600, "items": 70, "perShow": 1},
+    {"id": "tnt", "series": "Tech News Today", "number": 10, "name": "Tech News Today", "region": "2010–2016 · daily tech news",
+     "color": "0x8A1538FF", "collections": ["tech-news-today"], "licence": "cc",
+     "minLength": 900, "maxLength": 5400, "items": 60, "perShow": 1},
 ]
 
 
@@ -178,6 +193,12 @@ def _clean_title(name, item_title):
     return base if len(base) > 3 else item_title
 
 
+def _tidy(t):
+    """'Diggnation--0003--2005-07-15--small' -> 'Diggnation 0003 2005-07-15'; leaves real titles alone."""
+    t = re.sub(r"--(small|large|hd\d+p\d*|sd|h264.*)$", "", str(t), flags=re.I)
+    return re.sub(r"\s*--\s*", " · ", t).strip() or str(t)
+
+
 class FastEngine:
     def __init__(self, db, https_get, cache_path, key="fast", defaults=None):
         self.key = key
@@ -217,7 +238,13 @@ class FastEngine:
             names = " OR ".join('title:("' + t.replace('"', '') + '")' for t in ch["titles"])
             return f"collection:oldtimeradio AND {RADIO_YEARS} AND ({names})"
         cols = " OR ".join(f"collection:{c}" for c in ch.get("collections") or ["classic_tv"])
-        q = f"({cols}) AND mediatype:movies AND {LICENSE_FILTER}"
+        lic = {"cc": " AND " + LICENSE_CC_ANY, "collection": ""}.get(ch.get("licence"), " AND " + LICENSE_FILTER)
+        q = f"({cols}) AND mediatype:movies{lic}"
+        if ch.get("years"):
+            lo, hi = ch["years"]
+            q += f" AND (date:[{lo}-01-01 TO {hi}-12-31] OR year:[{lo} TO {hi}])"
+        if ch.get("excludePrefix"):
+            q += f" AND NOT identifier:{ch['excludePrefix']}*"     # e.g. Arabic-subtitled duplicates
         if ch.get("query"):
             q += f" AND ({ch['query']})"
         return q
@@ -237,8 +264,14 @@ class FastEngine:
         lic = md.get("licenseurl", "")
         if isinstance(lic, list):
             lic = lic[0] if lic else ""
-        if ("publicdomain" not in lic and "creativecommons" not in lic) or "-nc" in lic:
-            return []                                         # double-check the licence on the item itself
+        mode = ch.get("licence")
+        if mode == "cc":
+            if "publicdomain" not in lic and "creativecommons" not in lic:
+                return []                                     # double-check the licence on the item itself
+        elif mode != "collection" and (("publicdomain" not in lic and "creativecommons" not in lic) or "-nc" in lic):
+            return []
+        if not lic and mode == "collection":
+            lic = "Internet Archive collection (stream only)"
         item_title = md.get("title") if isinstance(md.get("title"), str) else ident
         files = [f for f in meta.get("files", []) if f.get("name", "").lower().endswith(".mp4")]
         # group derivatives of the same source, keep the best format
@@ -249,13 +282,23 @@ class FastEngine:
             if key not in best or rank < best[key][0]:
                 best[key] = (rank, f)
         out = []
+        # Nexus TV: one episode per item -> the item title is the episode name, the guide shows "Series · year"
+        series = ch.get("series")
+        year = str(md.get("date") or md.get("year") or "")[:4]
+        single = len([1 for r, _ in best.values() if r != 99]) == 1
         for rank, f in best.values():
             length = _parse_length(f.get("length"))
             if rank == 99 or not (ch.get("minLength", 300) <= length <= ch.get("maxLength", 7200)):
                 continue
+            title = f.get("title") or _clean_title(f["name"], item_title)
+            show = item_title
+            if series:
+                if single:
+                    title = item_title
+                show = series + (f" · {year}" if year.isdigit() else "")
             out.append({
-                "title": (f.get("title") or _clean_title(f["name"], item_title))[:90],
-                "show": item_title[:90],
+                "title": _tidy(title)[:90],
+                "show": show[:90],
                 "duration": round(length, 1),
                 "url": f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(f['name'])}",
                 "item": ident,
