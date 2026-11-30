@@ -38,6 +38,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape as xml_escape
 
+import adrank
 import compat
 import hls
 import handoff
@@ -342,12 +343,33 @@ def parse_time(v):
         return 0
 
 
-def pick_ads(n, exclude=None):
-    """Ad decisioning: choose n ads from the enabled pool according to the rotation strategy."""
-    pool = [a for a in db.data["ads"] if a.get("enabled", True) and (a.get("file") or a.get("url"))]
+def ad_pool():
+    return [a for a in db.data["ads"] if a.get("enabled", True) and (a.get("file") or a.get("url"))]
+
+
+def ad_context(title=None, viewer=""):
+    """What the smart picker knows about a break: the title's genres and rating plus the viewer."""
+    v = viewers.get(viewer) if viewer and viewers else None
+    return {"genres": list((title or {}).get("genres") or []), "rating": (title or {}).get("rating") or "",
+            "viewer": viewer or "", "parental": ((v or {}).get("parental") or {}).get("maxRating") or ""}
+
+
+def ad_len(a):
+    return float(a.get("duration", 10) or 10)
+
+
+def pick_ads(n, exclude=None, ctx=None, max_len=None):
+    """Ad decisioning: choose n ads from the enabled pool according to the rotation strategy.
+    max_len (seconds): only ads that can play to the end in the time available (PIP over a title)."""
+    pool = ad_pool()
+    if max_len is not None:
+        pool = [a for a in pool if ad_len(a) <= max_len]
     if not pool or n <= 0:
         return []
     strategy = db.data["settings"].get("rotation", "round-robin")
+    if strategy == "smart":
+        with db.lock:
+            return adrank.pick(pool, n, ctx or {}, db.data["stats"], exclude or ())
     chosen = []
     with db.lock:
         for _ in range(n):
@@ -434,20 +456,46 @@ def ad_payload(a, base):
         "duration": float(a.get("duration", 10) or 10),
         "advertiser": a.get("advertiser", ""),
         "streamFormat": stream_format(a.get("file") or a.get("url")),
+        "skipAfter": int(a.get("skipAfter") or 0),
         "pip": pip,
     }
 
 
-def build_ad_schedule(title, duration, base):
+def build_ad_schedule(title, duration, base, viewer=""):
     cfg = resolve_ad_config(title)
+    ctx = ad_context(title, viewer)
     s = db.data["settings"]
     sched = {"enabled": cfg["enabled"], "preroll": [], "midrolls": [],
              "format": s.get("adFormat", "break"), "pipSize": int(s.get("pipSize", 25))}
     if not cfg["enabled"]:
         return sched
+    # Picture-in-picture ads play OVER the title, so each one must finish before the title ends and
+    # before the next PIP break starts (the app shows its "pre-roll" 4 s in). Full-screen breaks pause
+    # the title, so any length fits there.
+    pip = sched["format"] == "pip" and duration > 0
+    busy_until = 0.0
+
+    def fit(start, n, exclude=None):
+        nonlocal busy_until
+        room = duration - 2 - start if pip else None
+        pod = []
+        for _ in range(n):                     # one at a time, so a PIP pod fits the time left
+            mine = {a["id"] for a in pod}
+            got = pick_ads(1, exclude=(exclude or set()) | mine, ctx=ctx, max_len=room)
+            if not got and exclude:            # every ad already ran in this viewing: allow repeats
+                got = pick_ads(1, exclude=mine, ctx=ctx, max_len=room)
+            if not got or got[0]["id"] in mine:
+                break
+            pod += got
+            if room is not None:
+                room -= ad_len(got[0])
+        if pip and pod:
+            busy_until = start + sum(ad_len(a) for a in pod) + 2
+        return pod
+
     used = set()
     if cfg["preroll"]:
-        sched["preroll"] = [ad_payload(a, base) for a in pick_ads(cfg["prerollPodSize"])]
+        sched["preroll"] = [ad_payload(a, base) for a in fit(4, cfg["prerollPodSize"])]
         used = {a["id"] for a in sched["preroll"]}
     if cfg["midroll"]:
         offsets = list(cfg["midrollOffsets"])
@@ -459,7 +507,12 @@ def build_ad_schedule(title, duration, base):
         for off in offsets:
             if duration and off >= duration:
                 continue
-            pod = [ad_payload(a, base) for a in pick_ads(cfg["podSize"], exclude=used)]
+            if pip and off < busy_until:
+                off = int(busy_until + 0.999)   # the previous PIP ad is still on screen: start after it
+                if off >= duration - 15:
+                    continue
+            pod = [ad_payload(a, base) for a in fit(off, cfg["podSize"], exclude=used)]
+            used |= {a["id"] for a in pod}          # no repeats within one viewing while others are left
             if pod:
                 sched["midrolls"].append({"offset": off, "ads": pod})
     return sched
@@ -661,7 +714,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- plumbing
     def log_message(self, fmt, *args):
-        if "--verbose" in sys.argv or not self.path.startswith(("/media/", "/api/telemetry", "/api/admin/live-stats")):
+        if "--verbose" in sys.argv or not self.path.startswith(("/media/", "/api/telemetry", "/api/admin/live-stats", "/api/track")):
             print("[%s] %s %s" % (time.strftime("%H:%M:%S"), self.address_string(), fmt % args))
 
     @property
@@ -894,10 +947,14 @@ class Handler(BaseHTTPRequestHandler):
                 return self.hls_proxy((q.get("u") or [""])[0])
             m = re.match(r"^/vast/([^/]+)\.xml$", path)
             if m:
-                return self.vast(m.group(1))
+                return self.vast(m.group(1), (q.get("viewer") or [""])[0][:64])
             m = re.match(r"^/vmap/([^/]+)\.xml$", path)
             if m:
-                return self.vmap(m.group(1))
+                return self.vmap(m.group(1), (q.get("viewer") or [""])[0][:64])
+            if path == "/api/track":                      # VAST tracking pixels
+                return self.api_track(q)
+            if path == "/api/admin/ads/explain":
+                return self.api_ad_explain(q)
             if path == "/api/subtitles":
                 return self.api_subtitles((q.get("path") or [""])[0])
             if path == "/api/genres":
@@ -939,6 +996,14 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_youtube_launch()
         if path in ("/api/viewer/list", "/api/viewer/rate", "/api/viewer/parental", "/api/viewer/pin"):
             return self.api_viewer_write(path.rsplit("/", 1)[1])
+        if path == "/api/admin/viewers/merge":
+            body = self.read_json() or {}
+            into, srcs = str(body.get("into") or ""), [str(x) for x in (body.get("from") or [])]
+            if viewers.get(into) is None:
+                return self.error(404, "unknown viewer to merge into")
+            done = [x for x in srcs if viewers.merge(x, into)]
+            print(f"[viewers] merged {', '.join(done) or 'nothing'} into {into}", flush=True)
+            return self.send_json({"ok": True, "merged": done, "into": into})
         if path == "/api/admin/viewers/reset-parental":
             vid = (q.get("viewer") or [""])[0]
             if viewers.get(vid) is None:
@@ -981,7 +1046,7 @@ class Handler(BaseHTTPRequestHandler):
             tv.refresh(cid)
             return self.send_json({"ok": True, "refreshing": cid or "all"})
         if path == "/api/track":
-            return self.api_track()
+            return self.api_track(q)
         if path == "/api/admin/mirror":
             return self.api_mirror()
         return self.admin_write("POST", path, q)
@@ -1376,8 +1441,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({
             "id": tid, "episodeId": ep_id, "title": label, "url": url,
             "streamFormat": stream_format(url), "duration": duration,
-            "ads": build_ad_schedule(t, duration, self.base),
-            "vmap": f"{self.base}/vmap/{tid}.xml",
+            "ads": build_ad_schedule(t, duration, self.base, self.viewer_q(q)[0]),
+            "vmap": f"{self.base}/vmap/{tid}.xml" + (f"?viewer={urllib.parse.quote(self.viewer_q(q)[0])}" if self.viewer_q(q)[0] else ""),
             "subtitles": subtitle_payload(subs, self.base),
             "compatAudio": compat_used,
             "trick": trick, "next": nxt,
@@ -1582,10 +1647,11 @@ class Handler(BaseHTTPRequestHandler):
         brk = (q.get("break") or ["0"])[0] == "1"
         ads = []
         if eng is tv and s.get("adsEnabled", True):          # Nexus TV never carries ads (non-commercial CC licences)
+            ctx = ad_context(None, self.viewer_q(q)[0])
             if brk and s.get("midrollEnabled", True):
-                ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("podSize", 1)))]
+                ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("podSize", 1)), ctx=ctx)]
             elif not brk and s.get("prerollEnabled", True):
-                ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("prerollPodSize", 1)))]
+                ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("prerollPodSize", 1)), ctx=ctx)]
         with db.lock:
             key = eng.key + ":" + cid
             db.data["stats"]["plays"][key] = db.data["stats"]["plays"].get(key, 0) + 1
@@ -1618,38 +1684,98 @@ class Handler(BaseHTTPRequestHandler):
         cues = parse_subtitles(decode_subtitle_bytes(raw))
         self.send_json({"count": len(cues), "cues": cues})
 
-    def api_track(self):
-        body = self.read_json() or {}
-        ev, aid = body.get("event"), body.get("adId")
-        if ev in ("impression", "complete") and aid:
-            key = "impressions" if ev == "impression" else "completes"
-            with db.lock:
-                db.data["stats"][key][aid] = db.data["stats"][key].get(aid, 0) + 1
+    def api_track(self, q=None):
+        """Ad events from the app (POST JSON) or a VAST player (GET ?event=&adId=).
+        impression, firstQuartile, midpoint, thirdQuartile, complete, skip (with `at` seconds).
+        For skippable ads, `engagement` keeps [sum, count] of how much of the skippable part was watched
+        (skip right at the skip point = 0, watched to the end = 1): the signal phase 2 learns from."""
+        body = (self.read_json() if self.command == "POST" else None) or {}
+        if q:
+            body = dict({k: v[0] for k, v in q.items() if v}, **body)
+        ev, aid = body.get("event"), str(body.get("adId") or "")
+        a = db.ad(aid) if aid else None
+        if not a or ev not in ("impression", "firstQuartile", "midpoint", "thirdQuartile", "complete", "skip"):
+            return self.send_json({"ok": True})
+        st = db.data["stats"]
+        viewer = str(body.get("viewer") or "")[:64]
+        skip_after = int(a.get("skipAfter") or 0)
+        dur = float(a.get("duration") or 10)
+        with db.lock:
+            def bump(key, n=1):
+                st.setdefault(key, {})[aid] = st.setdefault(key, {}).get(aid, 0) + n
             if ev == "impression":
-                meter.impression()
+                bump("impressions")
+                adrank.count_daily(st, viewer, aid)
+                if skip_after:
+                    bump("skippable")
+            elif ev == "complete":
+                bump("completes")
+            elif ev == "skip":
+                bump("skips")
+            else:
+                q3 = st.setdefault("quartiles", {}).setdefault(aid, [0, 0, 0])
+                q3[["firstQuartile", "midpoint", "thirdQuartile"].index(ev)] += 1
+            if skip_after and ev in ("skip", "complete") and dur > skip_after:
+                if ev == "skip":
+                    at = float(body.get("at") or skip_after)
+                    frac = max(0.0, min(1.0, (at - skip_after) / (dur - skip_after)))
+                    bump("skipAtSum", round(at, 1))
+                else:
+                    frac = 1.0
+                e = st.setdefault("engagement", {}).setdefault(aid, [0.0, 0])
+                e[0] = round(e[0] + frac, 3)
+                e[1] += 1
+        if ev == "impression":
+            meter.impression()
+        if ev in ("impression", "complete", "skip"):
+            at = f" at {float(body.get('at') or 0):.1f}s" if ev == "skip" else ""
+            print(f"[ads] {ev} {aid}{at} · {viewer or '-'}", flush=True)
         self.send_json({"ok": True})
 
+    def api_ad_explain(self, q):
+        """Admin "Why this ad?": every ad's filters and score for a title + viewer, as the smart picker sees it."""
+        t = db.title((q.get("title") or [""])[0])
+        viewer = (q.get("viewer") or [""])[0][:64]
+        ctx = ad_context(t, viewer)
+        with db.lock:
+            rows = adrank.explain(ad_pool(), ctx, db.data["stats"])
+        vs = [{"id": vid, "name": (v or {}).get("name") or vid,
+               "maxRating": ((v or {}).get("parental") or {}).get("maxRating") or ""}
+              for vid, v in (viewers.all() or {}).items()] if viewers else []
+        self.send_json({"context": ctx, "rotation": db.data["settings"].get("rotation", "round-robin"),
+                        "ads": rows, "viewers": vs, "tones": sorted(adrank.TONES), "categories": adrank.CATEGORIES,
+                        "ratings": adrank.RATINGS})
+
     # ---- VAST / VMAP (interoperability, e.g. for Roku RAF on real devices)
-    def vast(self, aid):
+    def vast(self, aid, viewer=""):
         a = db.ad(aid)
         if not a:
             return self.send_text('<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"/>', "application/xml")
         p = ad_payload(a, self.base)
-        d = int(p["duration"])
-        dur = f"{d // 3600:02d}:{(d % 3600) // 60:02d}:{d % 60:02d}"
+
+        def hms(sec):
+            sec = int(sec)
+            return f"{sec // 3600:02d}:{(sec % 3600) // 60:02d}:{sec % 60:02d}"
+        v = f"&viewer={urllib.parse.quote(viewer)}" if viewer else ""
+        trk = f"{self.base}/api/track?adId={urllib.parse.quote(a['id'])}{v}&event="
+        skip = f' skipoffset="{hms(p["skipAfter"])}"' if p["skipAfter"] else ""
+        events = "".join(f'<Tracking event="{e}"><![CDATA[{trk}{e}]]></Tracking>'
+                         for e in ("firstQuartile", "midpoint", "thirdQuartile", "complete", "skip"))
         x = f"""<?xml version="1.0" encoding="UTF-8"?>
 <VAST version="3.0"><Ad id="{xml_escape(a['id'])}"><InLine>
 <AdSystem>NEXUS CDN</AdSystem><AdTitle>{xml_escape(a.get('name', ''))}</AdTitle>
-<Impression><![CDATA[{self.base}/api/track?event=impression&adId={a['id']}]]></Impression>
-<Creatives><Creative><Linear><Duration>{dur}</Duration>
+<Impression><![CDATA[{trk}impression]]></Impression>
+<Creatives><Creative><Linear{skip}><Duration>{hms(p["duration"])}</Duration>
+<TrackingEvents>{events}</TrackingEvents>
 <MediaFiles><MediaFile delivery="progressive" type="video/mp4" width="1920" height="1080"><![CDATA[{p['url']}]]></MediaFile></MediaFiles>
 </Linear></Creative></Creatives></InLine></Ad></VAST>"""
         self.send_text(x, "application/xml")
 
-    def vmap(self, tid):
+    def vmap(self, tid, viewer=""):
         t = db.title(tid)
         dur = int((t or {}).get("runtime", 0)) * 60
-        s = build_ad_schedule(t, dur, self.base) if t else {"preroll": [], "midrolls": []}
+        s = build_ad_schedule(t, dur, self.base, viewer) if t else {"preroll": [], "midrolls": []}
+        vq = f"?viewer={urllib.parse.quote(viewer)}" if viewer else ""
         breaks = []
         if s["preroll"]:
             breaks.append(("start", "preroll", s["preroll"][0]["id"]))
@@ -1658,7 +1784,7 @@ class Handler(BaseHTTPRequestHandler):
             breaks.append((f"{o // 3600:02d}:{(o % 3600) // 60:02d}:{o % 60:02d}.000", f"midroll-{i + 1}", m["ads"][0]["id"]))
         body = "".join(
             f'<vmap:AdBreak timeOffset="{off}" breakType="linear" breakId="{bid}"><vmap:AdSource allowMultipleAds="true" followRedirects="true">'
-            f'<vmap:AdTagURI templateType="vast3"><![CDATA[{self.base}/vast/{aid}.xml]]></vmap:AdTagURI></vmap:AdSource></vmap:AdBreak>'
+            f'<vmap:AdTagURI templateType="vast3"><![CDATA[{self.base}/vast/{aid}.xml{vq}]]></vmap:AdTagURI></vmap:AdSource></vmap:AdBreak>'
             for off, bid, aid in breaks)
         self.send_text(f'<?xml version="1.0" encoding="UTF-8"?><vmap:VMAP xmlns:vmap="http://www.iab.net/videosuite/vmap" version="1.0">{body}</vmap:VMAP>',
                        "application/xml")
@@ -1924,7 +2050,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(db.data["settings"])
         if path == "/api/admin/stats/reset" and method == "POST":
             with db.lock:
-                db.data["stats"] = {"impressions": {}, "completes": {}, "plays": {}}
+                db.data["stats"] = {"impressions": {}, "completes": {}, "plays": {}, "daily": db.data["stats"].get("daily", {})}
                 db.save()
             return self.send_json({"ok": True})
         if not m:
@@ -1943,6 +2069,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_json()
             if not isinstance(body, dict):
                 return self.error(400, "bad json")
+            if coll == "ads":
+                body.update(adrank.clean(body))     # targeting + skip fields in their proper types
             if method == "POST" and not oid:  # create
                 body["id"] = slugify(body.get("id") or body.get("title") or body.get("name"))
                 while any(i.get("id") == body["id"] for i in items):

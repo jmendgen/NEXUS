@@ -19,16 +19,31 @@ sub Main(args as Dynamic)
 end sub
 
 ' A stable id for this device's viewer profile (used by the recommendation agent via the CDN's MCP server).
+' "tvd-" ids come from the Roku's publisher id (the same for every build sideloaded with this developer
+' account, so watch history survives a re-install, which wipes the app's registry). Where that isn't
+' available (e.g. a simulator) a random "tv-" id is kept in the registry as before.
 function ViewerIdentity() as Object
+    di = CreateObject("roDeviceInfo")
+    id = ""
+    if FindMemberFunction(di, "GetPublisherId") <> invalid then
+        pub = di.GetPublisherId()
+        if pub <> invalid and pub <> "" then
+            ba = CreateObject("roByteArray")
+            ba.FromAsciiString("nexus-viewer:" + pub)
+            md = CreateObject("roEVPDigest")
+            md.Setup("sha1")
+            id = "tvd-" + Left(LCase(md.Process(ba)), 10)
+        end if
+    end if
     sec = CreateObject("roRegistrySection", "nexus")
-    id = sec.Read("viewerId")
+    if id = "" then id = sec.Read("viewerId")
     if id = "" then
-        di = CreateObject("roDeviceInfo")
         id = "tv-" + Left(LCase(di.GetRandomUUID().Replace("-", "")), 10)
+    end if
+    if sec.Read("viewerId") <> id then
         sec.Write("viewerId", id)
         sec.Flush()
     end if
-    di = CreateObject("roDeviceInfo")
     name = ""
     if FindMemberFunction(di, "GetFriendlyName") <> invalid then name = di.GetFriendlyName()
     if name = invalid or name = "" then name = di.GetModelDisplayName()

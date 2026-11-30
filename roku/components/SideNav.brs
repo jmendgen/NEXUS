@@ -31,7 +31,7 @@ sub init()
         ic.translation = [48, 14]                ' icon + label block centred in the 256 px sidebar
         lb = g.createChild("Label")
         lb.text = UCase(d.label)
-        lb.translation = [94, 0]
+        lb.translation = [94, 2]                 ' capitals sit high in the line box: +2 centres them on the icon
         lb.height = 54
         lb.width = 150
         lb.vertAlign = "center"

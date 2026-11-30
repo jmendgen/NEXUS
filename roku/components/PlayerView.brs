@@ -8,6 +8,14 @@ sub init()
     m.adBox = m.top.findNode("adBox")
     m.adLabel = m.top.findNode("adLabel")
     m.adName = m.top.findNode("adName")
+    m.skipBox = m.top.findNode("skipBox")
+    m.skipLabel = m.top.findNode("skipLabel")
+    m.skipEdge = m.top.findNode("skipEdge")
+    SetFont(m.skipLabel, 17, true)
+    m.adSkipAfter = 0
+    m.adQuart = 0
+    m.pipSkipAfter = 0
+    m.pipQuart = 0
     m.msg = m.top.findNode("msg")
     m.liveBadge = m.top.findNode("liveBadge")
     SetFont(m.adLabel, 17, true)
@@ -226,6 +234,7 @@ sub playCurrentAd()
     if m.podIndex >= m.pod.Count() then
         m.adBox.visible = false
         m.adName.visible = false
+        m.skipBox.visible = false
         if m.req.mode = "fast" then
             playContent(fastPosition())      ' stay "live": skip ahead by the time the ads took
         else
@@ -245,9 +254,48 @@ sub playCurrentAd()
     m.adName.visible = true
     hideSub()
     m.adName.text = "Advertisement  ·  " + AnyToStr(ad.name)
+    m.adSkipAfter = AnyToNum(ad.skipAfter)
+    m.adQuart = 0
+    m.skipBox.translation = [1004, 608]
+    m.skipBox.visible = (m.adSkipAfter > 0)
     updateAdLabel(0)
+    updateSkip(0)
     playNode(c)
 end sub
+
+' Skippable ads: countdown until the skip point, then OK skips (the CDN learns from when viewers skip)
+sub updateSkip(atPos as Dynamic)
+    if m.adSkipAfter <= 0 then return
+    showSkipState(m.adSkipAfter - atPos)
+end sub
+
+sub showSkipState(wait as Dynamic)
+    if wait > 0 then
+        m.skipLabel.text = "Skip in " + AnyToStr(Int(wait + 0.99))
+        m.skipEdge.color = "0x6E6A62FF"
+    else
+        m.skipLabel.text = "Skip ad   ›   OK"
+        m.skipEdge.color = "0xC8A45CFF"
+    end if
+end sub
+
+sub skipAd()
+    track("skip", m.video.position)
+    m.skipBox.visible = false
+    m.podIndex = m.podIndex + 1
+    playCurrentAd()
+end sub
+
+' quartile events (25 / 50 / 75 %) for one ad, given how far it has played
+function nextQuartile(done as Integer, atPos as Dynamic, dur as Dynamic) as Integer
+    if dur <= 0 then return done
+    names = ["firstQuartile", "midpoint", "thirdQuartile"]
+    if done < 3 and atPos >= dur * (done + 1) / 4 then
+        m.quartEvent = names[done]
+        return done + 1
+    end if
+    return done
+end function
 
 sub updateAdLabel(atPos as Dynamic)
     ad = m.pod[m.podIndex]
@@ -260,6 +308,7 @@ sub playContent(atPos as Dynamic)
     m.mode = "content"
     m.adBox.visible = false
     m.adName.visible = false
+    m.skipBox.visible = false
     m.seekTarget = AnyToNum(atPos)
     m.contentStarted = false
     c = CreateObject("roSGNode", "ContentNode")
@@ -355,6 +404,14 @@ sub onPosition()
     p = m.video.position
     if m.mode = "ad" then
         updateAdLabel(p)
+        updateSkip(p)
+        if m.adStarted then
+            q = nextQuartile(m.adQuart, p, AnyToNum(m.pod[m.podIndex].duration))
+            if q <> m.adQuart then
+                m.adQuart = q
+                track(m.quartEvent)
+            end if
+        end if
     else if m.mode = "content" and m.contentStarted then
         due = invalid
         for each b in m.midrolls
@@ -408,10 +465,17 @@ sub reportWatch(p as Dynamic, finished as Boolean)
     if m.tasks.Count() > 12 then m.tasks.Shift()
 end sub
 
-sub track(ev as String)
-    ad = m.pod[m.podIndex]
+sub track(ev as String, at = -1 as Dynamic)
+    if m.pod = invalid or m.podIndex >= m.pod.Count() then return
+    trackAd(m.pod[m.podIndex], ev, at)
+end sub
+
+' ad events -> CDN /api/track (impressions, quartiles, completes, skips; viewer for frequency caps)
+sub trackAd(ad as Object, ev as String, at = -1 as Dynamic)
     if ad = invalid then return
-    m.tasks.Push(ApiPost("/api/track", { event: ev, adId: ad.id, titleId: AnyToStr(m.req.id) }))
+    body = { event: ev, adId: ad.id, titleId: AnyToStr(m.req.id), viewer: AnyToStr(m.global.viewerId) }
+    if at >= 0 then body["at"] = at
+    m.tasks.Push(ApiPost("/api/track", body))
     if m.tasks.Count() > 12 then m.tasks.Shift()
 end sub
 
@@ -435,6 +499,10 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     if m.scrubbing and key = "back" then
         hideScrub()
         m.video.control = "resume"
+        return true
+    end if
+    if key = "OK" and m.pipActive and not m.scrubbing and m.pipSkipAfter > 0 and pipElapsed() >= m.pipSkipAfter then
+        skipPip()
         return true
     end if
     if handleScrubKey(key) then return true
@@ -471,6 +539,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
             m.video.control = "stop"
             m.adBox.visible = false
             m.adName.visible = false
+            m.skipBox.visible = false
             tuneFast(false)
             return true
         else if key = "OK" and m.mode = "content" then
@@ -482,7 +551,11 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         cycleSubtitles()
         return true
     end if
-    if m.mode = "ad" then return true          ' no skipping/seeking during ads
+    if m.mode = "ad" and key = "OK" and m.adStarted and m.adSkipAfter > 0 and m.video.position >= m.adSkipAfter then
+        skipAd()
+        return true
+    end if
+    if m.mode = "ad" then return true          ' no seeking during ads (skippable ads: OK after the countdown)
     return false
 end function
 
@@ -697,17 +770,40 @@ end sub
 ' ---------------------------------------------------------------- picture-in-picture ads
 ' Roku has one video decoder, so the ad is a silent 10 fps flip-book of sprite sheets made by the CDN.
 sub startPip(pod as Object)
-    m.pipPod = []
+    ' Each PIP ad must play to its end: never one longer than what is left of the title, and a new
+    ' break while one is still showing is queued behind it instead of replacing it.
+    left = AnyToNum(m.video.duration) - m.video.position - 2
+    queued = 0
+    if m.pipActive then
+        for i = m.pipIndex to m.pipPod.Count() - 1
+            queued = queued + pipLen(m.pipPod[i])
+        end for
+        queued = queued - pipElapsed()
+    else
+        m.pipPod = []
+        m.pipIndex = 0
+    end if
+    added = 0
     for each ad in pod
-        if ad.pip <> invalid and ad.pip.sheets <> invalid and ad.pip.sheets.Count() > 0 then m.pipPod.Push(ad)
+        if ad.pip <> invalid and ad.pip.sheets <> invalid and ad.pip.sheets.Count() > 0 then
+            if AnyToNum(m.video.duration) <= 0 or queued + pipLen(ad) <= left then
+                m.pipPod.Push(ad)
+                queued = queued + pipLen(ad)
+                added = added + 1
+            end if
+        end if
     end for
-    if m.pipPod.Count() = 0 then return
-    m.pipIndex = 0
+    if added = 0 or m.pipActive then return
     showPipAd()
 end sub
 
+function pipLen(ad as Object) as Float
+    return AnyToNum(ad.pip.frames) / AnyToNum(ad.pip.fps)
+end function
+
 sub showPipAd()
     ad = m.pipPod[m.pipIndex]
+    m.pipSkipAfter = AnyToNum(ad.skipAfter)
     meta = ad.pip
     scale = Sqr(m.pipSize / 100.0)                 ' % of screen AREA -> edge scale
     w = Int(1280 * scale)
@@ -723,8 +819,8 @@ sub showPipAd()
     m.top.findNode("pipBg").width = w
     m.top.findNode("pipBg").height = h
     m.pipClip.clippingRect = [0, 0, w, h]
-    m.pipName.translation = [w - 400, -24]
     m.pipName.text = "Advertisement  ·  " + AnyToStr(ad.name)
+    m.pipName.translation = [w - 400, -24]
     m.pipSheets.removeChildrenIndex(m.pipSheets.getChildCount(), 0)
     m.pipPosters = []
     cols = Int(AnyToNum(meta.cols))
@@ -746,7 +842,9 @@ sub showPipAd()
     m.pip.visible = true
     m.pipActive = true
     m.pipTimer.control = "start"
-    m.tasks.Push(ApiPost("/api/track", { event: "impression", adId: ad.id, titleId: AnyToStr(m.req.id) }))
+    m.pipSkipAfter = AnyToNum(ad.skipAfter)
+    m.pipQuart = 0
+    trackAd(ad, "impression")
     m.adsServed = m.adsServed + 1
 end sub
 
@@ -767,29 +865,57 @@ sub drawPipFrame()
     label = "AD  " + FmtTime(remain + 0.99)
     if m.pipPod.Count() > 1 then label = "AD " + AnyToStr(m.pipIndex + 1) + "/" + AnyToStr(m.pipPod.Count()) + "  " + FmtTime(remain + 0.99)
     m.pipCount.text = label
+    if m.pipSkipAfter > 0 then
+        ' skip chip just left of the PIP window, aligned with its bottom edge
+        m.skipBox.translation = [m.pip.translation[0] - 262, m.pip.translation[1] + m.pipH - 46]
+        m.skipBox.visible = true
+        showSkipState(m.pipSkipAfter - pipElapsed())
+    else
+        m.skipBox.visible = false
+    end if
 end sub
 
 sub onPipTick()
     if not m.pipActive then return
     m.pipFrameNo = m.pipFrameNo + 1
     if m.pipFrameNo >= Int(AnyToNum(m.pipMeta.frames)) then
-        ad = m.pipPod[m.pipIndex]
-        m.tasks.Push(ApiPost("/api/track", { event: "complete", adId: ad.id, titleId: AnyToStr(m.req.id) }))
-        m.pipIndex = m.pipIndex + 1
-        if m.pipIndex < m.pipPod.Count() then
-            showPipAd()
-        else
-            stopPip()
-        end if
+        trackAd(m.pipPod[m.pipIndex], "complete")
+        nextPip()
         return
     end if
+    q = nextQuartile(m.pipQuart, pipElapsed(), AnyToNum(m.pipMeta.frames) / AnyToNum(m.pipMeta.fps))
+    if q <> m.pipQuart then
+        m.pipQuart = q
+        trackAd(m.pipPod[m.pipIndex], m.quartEvent)
+    end if
     drawPipFrame()
+end sub
+
+sub nextPip()
+    m.pipIndex = m.pipIndex + 1
+    if m.pipIndex < m.pipPod.Count() then
+        showPipAd()
+    else
+        stopPip()
+    end if
+end sub
+
+function pipElapsed() as Float
+    if m.pipMeta = invalid then return 0
+    return m.pipFrameNo / AnyToNum(m.pipMeta.fps)
+end function
+
+sub skipPip()
+    trackAd(m.pipPod[m.pipIndex], "skip", pipElapsed())
+    nextPip()
 end sub
 
 sub stopPip()
     m.pipTimer.control = "stop"
     m.pipActive = false
     m.pip.visible = false
+    m.skipBox.visible = false
+    m.skipBox.translation = [1004, 608]
     m.subBottom = 650
     m.cueShown = -1
     if m.pipSheets <> invalid then m.pipSheets.removeChildrenIndex(m.pipSheets.getChildCount(), 0)

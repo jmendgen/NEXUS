@@ -189,23 +189,35 @@
 
 <!-- ADS -->
 <section id="tab-ads" class="grid hidden">
-  <div class="card">
+  <div class="card" style="grid-column:1/-1">
     <h2>Ad library</h2>
-    <p class="muted">Upload short MP4 or MKV clips (≈10 s, H.264/AAC, up to 1080p). Duration is detected automatically.</p>
-    <label>Upload new ad</label>
-    <input type="file" accept="video/mp4,video/*,.mkv,.webm,.m4v,.mov" id="adFile">
-    <div class="row"><div><label>Name</label><input id="newAdName"></div><div><label>Advertiser</label><input id="newAdAdv"></div></div>
-    <div class="bar"><button class="btn" onclick="uploadAd()">Upload ad</button><span id="adUpStatus" class="muted"></span></div>
+    <p class="muted">Upload MP4 or MKV clips (H.264/AAC, up to 1080p). Duration is detected automatically.</p>
+    <div class="row" style="align-items:end;grid-template-columns:minmax(220px,2fr) 1fr 1fr auto">
+      <div><label>Upload new ad</label><input type="file" accept="video/mp4,video/*,.mkv,.webm,.m4v,.mov" id="adFile"></div>
+      <div><label>Name</label><input id="newAdName"></div>
+      <div><label>Advertiser</label><input id="newAdAdv"></div>
+      <div><button class="btn" onclick="uploadAd()">Upload ad</button></div>
+    </div>
+    <div id="adUpStatus" class="muted" style="min-height:18px;margin:4px 0 14px"></div>
+    <h2 style="margin-top:8px">Ads in rotation</h2>
+    <table><thead><tr><th>Preview</th><th>Name / advertiser</th><th>Duration</th><th>Weight</th><th>Enabled</th><th>Impr.</th><th title="Share of skippable impressions the viewer skipped">Skipped</th><th title="How much of the skippable part viewers watched: 0% = skipped at once, 100% = watched to the end">Engagement</th><th></th></tr></thead><tbody id="adRows"></tbody></table>
+    <p class="muted" style="margin-top:8px">Targeting is used when <b>Rotation</b> on the Rules tab is <b>smart</b>: hard rules first (campaign dates, audience rating, excluded genres, daily cap per viewer, one competitor per break), then a score for how well the ad fits the title.</p>
   </div>
-  <div class="card">
-    <h2>Ads in rotation</h2>
-    <table><thead><tr><th>Preview</th><th>Name / advertiser</th><th>Duration</th><th>Weight</th><th>Enabled</th><th>Impr.</th><th></th></tr></thead><tbody id="adRows"></tbody></table>
+  <div class="card" style="grid-column:1/-1">
+    <h2>Why this ad?</h2>
+    <p class="muted">Preview the smart picker for one title and viewer: which ads are allowed, why others are blocked, and each ad's chance in the draw.</p>
+    <div class="row">
+      <div><label>Title</label><select id="axTitle" onchange="explainAds()"></select></div>
+      <div><label>Viewer</label><select id="axViewer" onchange="explainAds()"></select></div>
+    </div>
+    <div id="axNote" class="muted" style="margin:8px 0"></div>
+    <table><thead><tr><th>Ad</th><th>Chance</th><th>Score</th><th>Genre fit</th><th>Tone</th><th>Pacing</th><th>Seen today</th><th>Blocked because</th></tr></thead><tbody id="axRows"></tbody></table>
   </div>
 </section>
 
 <!-- RULES -->
 <section id="tab-rules" class="hidden">
-  <div class="card" style="max-width:760px">
+  <div class="card">
     <h2>Global ad rules</h2>
     <p class="muted">The CDN decides which ads to show <b>each time a title starts</b> (dynamic ad insertion). The app plays the pre-roll pod first, then switches to an ad pod when playback reaches each mid-roll point, and then resumes the title. Titles set to “Custom” override these rules.</p>
     <div class="row">
@@ -217,7 +229,7 @@
       <div><label>Mid-roll every (seconds)</label><input id="s_midrollInterval" type="number"></div>
       <div><label>Ads per pre-roll</label><input id="s_prerollPodSize" type="number" min="0" max="5"></div>
       <div><label>Ads per mid-roll</label><input id="s_podSize" type="number" min="1" max="5"></div>
-      <div><label>Rotation</label><select id="s_rotation"><option>round-robin</option><option>weighted</option><option>random</option></select></div>
+      <div><label>Rotation</label><select id="s_rotation"><option>round-robin</option><option>weighted</option><option>random</option><option value="smart">smart (targeting + context)</option></select></div>
     </div>
     <div class="row">
       <div><label>Ad format</label><select id="s_adFormat"><option value="break">Full-screen ad break (pauses the title)</option><option value="pip">Picture-in-picture (title keeps playing)</option></select></div>
@@ -376,7 +388,7 @@
 <section id="tab-stats" class="hidden">
   <div class="card" style="max-width:760px">
     <h2>Delivery stats</h2>
-    <table><thead><tr><th>Ad</th><th>Impressions</th><th>Completes</th><th>Completion</th></tr></thead><tbody id="statAds"></tbody></table>
+    <table><thead><tr><th>Ad</th><th>Impressions</th><th>Completes</th><th>Completion</th><th>Skips</th><th>Avg skip at</th></tr></thead><tbody id="statAds"></tbody></table>
     <h2 style="margin-top:24px">Plays by title</h2>
     <table><tbody id="statPlays"></tbody></table>
     <div class="bar"><button class="btn ghost" onclick="resetStats()">Reset stats</button></div>
@@ -644,16 +656,77 @@ async function mirror(field) {
 }
 
 // ---------- ads
+let AX = null;   // last /api/admin/ads/explain answer (viewers, tones, categories, ratings)
 function renderAds() {
-  const imp = DB.stats.impressions || {};
-  $('adRows').innerHTML = DB.ads.map((a, i) => `<tr>
+  const st = DB.stats || {}, imp = st.impressions || {}, sk = st.skips || {}, skb = st.skippable || {}, eng = st.engagement || {};
+  $('adRows').innerHTML = DB.ads.map((a, i) => {
+    const sa = +a.skipAfter || 0, n = skb[a.id] || 0, e = eng[a.id];
+    const skipTxt = sa ? (n ? Math.round(100 * (sk[a.id] || 0) / n) + '%' : '–') : '<span class="muted">not skippable</span>';
+    const engTxt = sa && e && e[1] ? Math.round(100 * e[0] / e[1]) + '% <span class="muted">(' + e[1] + ')</span>' : '–';
+    const tags = [a.category, a.tone, a.minRating && a.minRating + '+', sa && 'skip ' + sa + 's', +a.freqCap && a.freqCap + '/day']
+      .filter(Boolean).map(t => `<span class="pill">${esc(String(t))}</span>`).join('');
+    return `<tr>
     <td><video src="${esc(src(a.file || a.url))}" muted preload="metadata" style="width:140px" onmouseover="this.play()" onmouseout="this.pause()"></video></td>
-    <td><input value="${esc(a.name)}" onchange="DB.ads[${i}].name=this.value;saveAd(${i})"><input value="${esc(a.advertiser || '')}" placeholder="advertiser" onchange="DB.ads[${i}].advertiser=this.value;saveAd(${i})"></td>
+    <td><input value="${esc(a.name)}" onchange="DB.ads[${i}].name=this.value;saveAd(${i})"><input value="${esc(a.advertiser || '')}" placeholder="advertiser" onchange="DB.ads[${i}].advertiser=this.value;saveAd(${i})">
+      <div style="margin-top:4px">${tags} <button class="btn ghost" style="padding:2px 8px;font-size:11px" onclick="toggleTarget(${i})">Targeting</button></div></td>
     <td>${(+a.duration || 10).toFixed(1)}s</td>
     <td><input type="number" min="1" style="width:70px" value="${a.weight || 1}" onchange="DB.ads[${i}].weight=+this.value;saveAd(${i})"></td>
     <td><input type="checkbox" ${a.enabled !== false ? 'checked' : ''} onchange="DB.ads[${i}].enabled=this.checked;saveAd(${i})"></td>
-    <td>${imp[a.id] || 0}</td>
-    <td><button class="btn red" onclick="delAd('${a.id}')">Delete</button></td></tr>`).join('');
+    <td>${imp[a.id] || 0}</td><td>${skipTxt}</td><td>${engTxt}</td>
+    <td><button class="btn red" onclick="delAd('${a.id}')">Delete</button></td></tr>
+    <tr id="tgt${i}" class="hidden"><td></td><td colspan="8">${targetForm(a, i)}</td></tr>`;
+  }).join('');
+  explainAds();
+}
+function targetForm(a, i) {
+  const opts = (list, v, blank) => (blank ? `<option value="">${blank}</option>` : '') + list.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('');
+  const tones = AX ? AX.tones : ['calm', 'energetic', 'nostalgic', 'premium', 'upbeat'];
+  const cats = AX ? AX.categories : ['drinks', 'alcohol', 'food', 'sweets', 'auto', 'tech', 'education', 'travel', 'other'];
+  const rts = AX ? AX.ratings : ['G', 'PG', 'PG-13', 'PG-16', 'PG-18'];
+  return `<div class="row">
+      <div><label>Category</label><select id="tg_category${i}">${opts(cats, a.category, '—')}</select></div>
+      <div><label>Tone</label><select id="tg_tone${i}">${opts(tones, a.tone, '—')}</select></div>
+      <div><label>Lowest audience rating</label><select id="tg_minRating${i}">${opts(rts, a.minRating, 'any')}</select></div>
+      <div><label>Competitor group</label><input id="tg_competitorGroup${i}" value="${esc(a.competitorGroup || '')}" placeholder="e.g. burgers"></div>
+    </div><div class="row">
+      <div><label>Fits genres (comma separated)</label><input id="tg_targetGenres${i}" value="${esc((a.targetGenres || []).join(', '))}"></div>
+      <div><label>Never next to genres</label><input id="tg_excludeGenres${i}" value="${esc((a.excludeGenres || []).join(', '))}"></div>
+    </div><div class="row">
+      <div><label>Skippable after (s, 0 = no)</label><input id="tg_skipAfter${i}" type="number" min="0" max="60" value="${+a.skipAfter || 0}"></div>
+      <div><label>Max per viewer per day (0 = no cap)</label><input id="tg_freqCap${i}" type="number" min="0" value="${+a.freqCap || 0}"></div>
+      <div><label>Impression goal (0 = none)</label><input id="tg_goalImpressions${i}" type="number" min="0" value="${+a.goalImpressions || 0}"></div>
+      <div><label>Campaign start</label><input id="tg_startDate${i}" type="date" value="${esc(a.startDate || '')}"></div>
+      <div><label>Campaign end</label><input id="tg_endDate${i}" type="date" value="${esc(a.endDate || '')}"></div>
+    </div>
+    <div class="bar"><button class="btn" onclick="saveTarget(${i})">Save targeting</button></div>`;
+}
+function toggleTarget(i) { $('tgt' + i).classList.toggle('hidden'); }
+async function saveTarget(i) {
+  const a = DB.ads[i];
+  ['category', 'tone', 'minRating', 'competitorGroup', 'startDate', 'endDate'].forEach(k => a[k] = $('tg_' + k + i).value.trim());
+  ['targetGenres', 'excludeGenres'].forEach(k => a[k] = $('tg_' + k + i).value.split(',').map(g => g.trim()).filter(Boolean));
+  ['skipAfter', 'freqCap', 'goalImpressions'].forEach(k => a[k] = +$('tg_' + k + i).value || 0);
+  DB.ads[i] = await api('PUT', '/api/admin/ads/' + a.id, a); toast('Targeting saved'); renderAds();
+}
+async function explainAds() {
+  const tSel = $('axTitle'), vSel = $('axViewer');
+  if (!tSel.options.length) tSel.innerHTML = DB.titles.map(t => `<option value="${esc(t.id)}">${esc(t.title || t.id)}</option>`).join('');
+  const qs = new URLSearchParams({title: tSel.value || '', viewer: vSel.value || ''});
+  AX = await api('GET', '/api/admin/ads/explain?' + qs);
+  if (vSel.options.length !== AX.viewers.length + 1) {
+    const keep = vSel.value;
+    vSel.innerHTML = '<option value="">(no viewer)</option>' + AX.viewers.map(v => `<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.id.slice(-4))}${v.maxRating ? ' · limit ' + esc(v.maxRating) : ''}</option>`).join('');
+    vSel.value = keep;
+  }
+  const c = AX.context;
+  $('axNote').innerHTML = `Genres: <b>${esc((c.genres || []).join(', ') || '—')}</b> · rating <b>${esc(c.rating || '—')}</b>` +
+    (c.parental ? ` · viewer limit <b>${esc(c.parental)}</b>` : '') +
+    (AX.rotation !== 'smart' ? ` · <span style="color:var(--ochre)">Rotation is “${esc(AX.rotation)}”: switch it to smart on the Rules tab to use this.</span>` : '');
+  const sg = v => (v > 0 ? '+' : '') + v;
+  $('axRows').innerHTML = AX.ads.map(r => `<tr style="${r.eligible ? '' : 'opacity:.55'}">
+    <td>${esc(r.name)}</td><td>${r.eligible ? r.share + '%' : '–'}</td><td>${r.eligible ? r.score : '–'}</td>
+    <td>${sg(r.context)}</td><td>${sg(r.tone)}</td><td>${sg(r.pacing)}</td><td>${r.seenToday}</td>
+    <td>${esc(r.blocked.join('; '))}</td></tr>`).join('');
 }
 async function saveAd(i) { const a = DB.ads[i]; await api('PUT', '/api/admin/ads/' + a.id, a); toast('Ad saved'); }
 async function delAd(id) { if (!confirm('Remove this ad from rotation?')) return; await api('DELETE', '/api/admin/ads/' + id); await load(); renderAds(); }
@@ -1051,7 +1124,8 @@ async function renderStats() {
   DB = await api('GET', '/api/admin/db');
   const s = DB.stats;
   $('statAds').innerHTML = DB.ads.map(a => { const i = s.impressions[a.id] || 0, c = s.completes[a.id] || 0;
-    return `<tr><td>${esc(a.name)}</td><td>${i}</td><td>${c}</td><td>${i ? Math.round(c / i * 100) + '%' : '–'}</td></tr>`; }).join('');
+    const k = (s.skips || {})[a.id] || 0, at = (s.skipAtSum || {})[a.id] || 0;
+    return `<tr><td>${esc(a.name)}</td><td>${i}</td><td>${c}</td><td>${i ? Math.round(c / i * 100) + '%' : '–'}</td><td>${k}</td><td>${k ? (at / k).toFixed(1) + ' s' : '–'}</td></tr>`; }).join('');
   $('statPlays').innerHTML = DB.titles.map(t => `<tr><td>${esc(t.title)}</td><td>${s.plays[t.id] || 0} plays</td></tr>`).join('');
 }
 async function resetStats() { await api('POST', '/api/admin/stats/reset'); renderStats(); }

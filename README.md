@@ -65,6 +65,19 @@ cd cdn && python3 server.py
 
 **Why client-side and not server-side stitching (SSAI)?** True SSAI rewrites HLS playlists and inserts ad segments with `#EXT-X-DISCONTINUITY`. That requires every title and ad to be packaged as HLS, which needs ffmpeg (not installed on this Mac). The server's API is already split so SSAI can be added later: run `brew install ffmpeg`, package titles to HLS, and add a manifest‑stitching endpoint that uses the same `build_ad_schedule()` decisions.
 
+## Smart ad rotation and skippable ads
+
+Set **Rotation** to **smart** on the Rules tab, then open **Targeting** under each ad on the Ads tab. The picker ([cdn/adrank.py](cdn/adrank.py)) runs every time a schedule is built:
+
+1. **Hard rules**: campaign dates; lowest audience rating (the stricter of the title's rating and the viewer's parental limit, so a kids profile never gets an alcohol ad); genres the ad must never appear next to; a daily cap per viewer; one ad per competitor group in each break.
+2. **Score** = weight × (1 + genre fit + tone fit + pacing towards an impression goal − repetition today). A weighted random draw then picks the ads, so the best fits win most often but every allowed ad still gets airtime.
+
+**Why this ad?** on the Ads tab shows, for any title and viewer, each ad's chance in the draw and why others are blocked (`GET /api/admin/ads/explain?title=&viewer=`).
+
+**Skippable ads**: set *Skippable after* (seconds) for an ad. On the TV, a "Skip in 5" chip counts down and then OK skips the ad. This works for full-screen breaks and for picture-in-picture ads (the chip sits beside the PIP window). The app reports `impression`, quartiles, `complete` and `skip` (with the second it happened) to `/api/track`. VAST adds `skipoffset` and the same tracking events for RAF.
+
+**Engagement** (Ads tab) = how much of the skippable part viewers watched: 0% means skipped the moment it was allowed, 100% means watched to the end. Phase 2 will feed this back into the score so ads that get skipped are shown less often.
+
 ## Why Python for the CDN
 
 * It ships with macOS and needs **zero dependencies**, so `python3 server.py` is all you need. (The Node.js on this Mac is v9, which is too old for current tooling.)

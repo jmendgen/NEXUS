@@ -181,6 +181,8 @@ class Viewers:
             v = self.get(vid, create=True, name=name)
             if name:
                 v["name"] = name
+            if not v.get("adopted"):
+                self.adopt_legacy(vid)
             v["lastSeen"] = now
             h = v["history"].setdefault(tid, {"progress": 0.0, "first": now, "last": 0, "plays": 0})
             if now - h.get("last", 0) > 1800:
@@ -203,6 +205,73 @@ class Viewers:
                 v["name"] = name
             v["lastSeen"] = int(time.time())
             self._dirty = True
+            self.adopt_legacy(vid)
+
+    # ---- duplicate viewers (one TV that got a new id after each sideload)
+    @staticmethod
+    def stable(vid):
+        """"tvd-" ids are derived from the Roku's publisher id and survive re-installs; "tv-" ids were random."""
+        return str(vid).startswith("tvd-")
+
+    def adopt_legacy(self, vid):
+        """The first time a stable id shows up, fold in the old random-id viewers with the same device name
+        (earlier builds on the same TV). Returns the ids merged. Runs once per stable viewer."""
+        with self.lock:
+            v = self.data["viewers"].get(vid)
+            if not v or not self.stable(vid) or v.get("adopted"):
+                return []
+            olds = [k for k, o in self.data["viewers"].items()
+                    if k != vid and not self.stable(k) and (o.get("name") or "") == (v.get("name") or "")]
+            for k in sorted(olds, key=lambda k: self.data["viewers"][k].get("lastSeen", 0)):
+                self.merge(k, vid)
+            v["adopted"] = int(time.time())
+            self._dirty = True
+        if olds:
+            print(f"[viewers] {vid} took over {len(olds)} earlier id(s) of '{v.get('name')}': {', '.join(olds)}", flush=True)
+        return olds
+
+    def merge(self, src, dst):
+        """Move everything of viewer `src` into `dst` and delete `src`. Watch history keeps the furthest
+        progress, ratings the newest vote, My List both lists, parental controls dst's (or src's if dst has
+        none), recommendations the newest set."""
+        with self.lock:
+            vs = self.data["viewers"]
+            a, b = vs.get(src), vs.get(dst)
+            if a is None or b is None or src == dst:
+                return False
+            hist = b.setdefault("history", {})
+            for tid, h in (a.get("history") or {}).items():
+                if tid not in hist:
+                    hist[tid] = h
+                    continue
+                m = hist[tid]
+                eps = m.setdefault("episodes", {}) if (m.get("episodes") or h.get("episodes")) else None
+                if eps is not None:
+                    for e, f in (h.get("episodes") or {}).items():
+                        eps[e] = max(f, eps.get(e, 0.0))
+                m["progress"] = max(m.get("progress", 0.0), h.get("progress", 0.0))
+                m["first"] = min(m.get("first") or h.get("first", 0), h.get("first") or m.get("first", 0))
+                if h.get("last", 0) > m.get("last", 0):
+                    m["last"] = h["last"]
+                    if h.get("current"):
+                        m["current"] = h["current"]
+                m["plays"] = m.get("plays", 0) + h.get("plays", 0)
+            rt = b.setdefault("ratings", {})
+            for tid, r in (a.get("ratings") or {}).items():
+                if tid not in rt or r.get("t", 0) > rt[tid].get("t", 0):
+                    rt[tid] = r
+            b["myList"] = (b.get("myList") or []) + [t for t in (a.get("myList") or []) if t not in (b.get("myList") or [])]
+            if not (b.get("parental") or {}).get("pinHash") and not (b.get("parental") or {}).get("maxRating") and a.get("parental"):
+                b["parental"] = a["parental"]
+            ra, rb = a.get("recs") or {}, b.get("recs") or {}
+            if ra and float(ra.get("published") or 0) > float(rb.get("published") or 0):
+                b["recs"] = ra
+            b["created"] = min(b.get("created") or a.get("created", 0), a.get("created") or b.get("created", 0))
+            b["lastSeen"] = max(b.get("lastSeen", 0), a.get("lastSeen", 0))
+            b.setdefault("mergedFrom", []).append(src)
+            del vs[src]
+            self._dirty = True
+            return True
 
     # ---- My List, ratings, parental controls (per TV / viewer)
     def toggle_list(self, vid, tid, add):

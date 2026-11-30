@@ -16,6 +16,12 @@
       <Label id="adLabel" translation="[18,0]" width="224" height="46" vertAlign="center" color="0xE8DFCFFF"/>
     </Group>
     <Label id="adName" translation="[28,670]" width="900" color="0xE8DFCFCC" visible="false"/>
+    <!-- skippable ad: "Skip in 5" countdown, then "Skip ad  OK" -->
+    <Group id="skipBox" visible="false" translation="[1004,608]">
+      <Rectangle id="skipBg" width="248" height="46" color="0x1E1B17DD"/>
+      <Rectangle id="skipEdge" translation="[242,0]" width="6" height="46" color="0x6E6A62FF"/>
+      <Label id="skipLabel" width="230" height="46" horizAlign="center" vertAlign="center" color="0xE8DFCFFF"/>
+    </Group>
     <Group id="liveBadge" visible="false" translation="[28,28]">
       <Rectangle width="64" height="28" color="0xB4553CFF"/>
       <Label id="liveText" width="64" height="28" horizAlign="center" vertAlign="center" color="0xE8DFCFFF" text="LIVE"/>
