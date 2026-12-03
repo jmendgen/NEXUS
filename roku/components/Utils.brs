@@ -87,6 +87,62 @@ function MetaLine(it as Object) as String
     return JoinArr(parts, "   ·   ")
 end function
 
+' MetaLine with the IMDb badge right after the score: "1946  ·  94 min  ·  PG  ·  6.9/10 [IMDb]  ·  4k".
+' `lbl` holds the text up to the score; a badge Poster and a second Label (same font and colour) are
+' created next to it the first time and moved to follow the first label's text.
+sub SetMeta(lbl as Object, it as Object)
+    sep = "   ·   "
+    score = AnyToStr(it.imdb)
+    noScore = {}
+    for each k in it
+        if LCase(k) <> "imdb" then noScore[k] = it[k]
+    end for
+    full = MetaLine(noScore)
+    parent = lbl.getParent()
+    badge = parent.findNode(lbl.id + "Imdb")
+    tail = parent.findNode(lbl.id + "Score")
+    if badge = invalid then
+        badge = parent.createChild("Poster")
+        badge.id = lbl.id + "Imdb"
+        badge.uri = "pkg:/images/imdb.png"
+        badge.width = 46
+        badge.height = 22
+        tail = parent.createChild("Label")
+        tail.id = lbl.id + "Score"
+        tail.color = lbl.color
+        tail.font = lbl.font
+    end if
+    if score = "" then
+        lbl.text = full
+        badge.visible = false
+        tail.visible = false
+        return
+    end if
+    ' split the line where the score belongs: after year / runtime / age rating, before resolution
+    res = AnyToStr(it.resolution)
+    lead = full
+    after = ""
+    if res <> "" and Right(full, Len(res)) = res then
+        lead = Left(full, Len(full) - Len(res) - Len(sep))
+        after = sep + res
+    end if
+    if lead <> "" then lead = lead + sep
+    lbl.text = lead + score + "/10"
+    w0 = lbl.width
+    lbl.width = 0                                    ' 0 = size to the text, so we can measure it
+    tw = lbl.boundingRect().width
+    th = lbl.boundingRect().height
+    lbl.width = w0
+    x = lbl.translation[0] + tw + 8
+    y = lbl.translation[1]
+    if th <= 0 then th = 24
+    badge.translation = [x, y + Int((th - 22) / 2)]
+    tail.text = after
+    tail.translation = [x + 46, y]
+    badge.visible = true
+    tail.visible = (after <> "")
+end sub
+
 ' Small copy of a catalog item used for continue-watching records & requests
 function LightItem(it as Object) as Object
     out = {}
@@ -216,4 +272,67 @@ function EpochOf(v as Dynamic) as Integer
     if t = "LongInteger" or t = "roLongInteger" or t = "Double" or t = "roDouble" or t = "Float" or t = "roFloat" then return Int(v)
     if t = "String" or t = "roString" then return v.ToInt()
     return 0
+end function
+
+' Key hints with remote-button symbols. The Roku system font has no ✱ ◀ ▶ ▲ ▼ ‖ glyphs (it draws boxes;
+' the simulator borrows a Mac font, so it hides this), so the symbols are images. parts: text, "@name" for
+' pkg:/images/glyph-<name>.png, or "|" for a wide gap. The line replaces lbl (hidden) in its place and width,
+' aligned "left", "center" or "right"; same key = redraw in place. Returns the Group (show / hide that).
+function IconLine(key as String, lbl as Object, parts as Object, size as Integer, bold as Boolean, align as String) as Object
+    if m.iconLines = invalid then m.iconLines = {}
+    p = m.iconLines[key]
+    if p <> invalid and not lbl.isSameNode(p.lbl) then p = invalid     ' a rebuilt screen: start afresh
+    if p = invalid then
+        g = lbl.getParent().createChild("Group")
+        p = { g: g, lbl: lbl, x: lbl.translation[0], y: lbl.translation[1], w: lbl.width }
+        m.iconLines[key] = p
+        lbl.visible = false
+    end if
+    g = p.g
+    g.removeChildrenIndex(g.getChildCount(), 0)
+    wide = { playpause: true, rew: true, ffwd: true }
+    h = Int(size * 1.1 + 0.5)                 ' the glyphs fill about 70% of their square
+    lineH = Int(size * 1.3 + 0.5)
+    items = []
+    x = 0
+    gapNext = 0
+    for each s in parts
+        if s = "|" then
+            gapNext = 22
+        else
+            x = x + gapNext
+            gapNext = 7
+            if Left(s, 1) = "@" then
+                name = Mid(s, 2)
+                po = g.createChild("Poster")
+                po.uri = "pkg:/images/glyph-" + name + ".png"
+                po.height = h
+                po.width = h
+                if wide.DoesExist(name) then po.width = Int(h * 1.5 + 0.5)
+                po.blendColor = lbl.color
+                items.Push({ n: po, x: x, icon: true })
+                x = x + po.width
+            else
+                la = g.createChild("Label")
+                SetFont(la, size, bold)
+                la.color = lbl.color
+                la.text = s
+                r = la.boundingRect()
+                if r.height > 0 then lineH = r.height
+                items.Push({ n: la, x: x, icon: false })
+                x = x + r.width
+            end if
+        end if
+    end for
+    x0 = p.x
+    if align = "center" then x0 = p.x + Int((p.w - x) / 2)
+    if align = "right" then x0 = p.x + p.w - x
+    for each it in items
+        if it.icon then
+            it.n.translation = [x0 + it.x, p.y + Int((lineH - h) / 2)]
+        else
+            it.n.translation = [x0 + it.x, p.y]
+        end if
+    end for
+    return g
 end function

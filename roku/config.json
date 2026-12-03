@@ -1,1 +1,1 @@
-{ "cdn": "http://192.168.1.100:8787" }
+{ "cdn": "http://192.168.1.100:8787", "target": "roku", "compatAudio": "auto" }

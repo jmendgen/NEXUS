@@ -4,7 +4,7 @@ sub init()
     m.shell = m.top.findNode("shell")
     m.overlay = m.top.findNode("overlay")
     m.nav = m.top.findNode("nav")
-    m.views = [m.top.findNode("home"), m.top.findNode("discover"), m.top.findNode("live"), m.top.findNode("retro"), m.top.findNode("music"), m.top.findNode("settings")]
+    m.views = [m.top.findNode("home"), m.top.findNode("discover"), m.top.findNode("live"), m.top.findNode("trailers"), m.top.findNode("nexustv"), m.top.findNode("radio"), m.top.findNode("music"), m.top.findNode("settings")]
     m.current = 0
     m.details = invalid
     m.player = invalid
@@ -37,6 +37,21 @@ sub onNavChange()
     end for
     m.current = idx
     m.views[idx].callFunc("onShow", {})
+    markScreen()
+end sub
+
+' Which screen is up, for the device heartbeat (CPU / memory per screen on the CDN Monitor tab)
+sub markScreen()
+    names = ["Home", "Discover", "Live", "Trailer+", "Nexus TV", "Radio", "Music", "Settings"]
+    n = names[m.current]
+    if m.player <> invalid then
+        n = "Player"
+    else if m.musicPlayer <> invalid then
+        n = "Music player"
+    else if m.details <> invalid then
+        n = "Details"
+    end if
+    m.global.screenName = n
 end sub
 
 sub focusContent()
@@ -57,7 +72,8 @@ sub onItemSelected(ev as Object)
     else if it.type = "music" then
         openMusic(it.show)
     else if it.type = "fast" then
-        openPlayer({ mode: "fast", channelId: it.id, channels: it.channels, index: it.index, title: AnyToStr(it.title) })
+        openPlayer({ mode: "fast", channelId: it.id, channels: it.channels, index: it.index, title: AnyToStr(it.title),
+                     api: it.api, section: it.section, startItem: it.startItem })
     else
         openDetails(it)
     end if
@@ -68,12 +84,14 @@ sub openMusic(show as Object)
     m.musicPlayer = m.overlay.createChild("MusicPlayer")
     m.musicPlayer.observeField("closed", "closeMusic")
     m.musicPlayer.show = show
+    markScreen()
 end sub
 
 sub closeMusic()
     if m.musicPlayer = invalid then return
     m.overlay.removeChild(m.musicPlayer)
     m.musicPlayer = invalid
+    markScreen()
     focusContent()
 end sub
 
@@ -85,12 +103,14 @@ sub openDetails(it as Object)
     end if
     m.details.item = it
     m.details.callFunc("focusIn", {})
+    markScreen()
 end sub
 
 sub closeDetails()
     if m.details = invalid then return
     m.overlay.removeChild(m.details)
     m.details = invalid
+    markScreen()
     m.views[m.current].callFunc("onShow", { refresh: true })
     focusContent()
 end sub
@@ -105,12 +125,14 @@ sub openPlayer(req as Object)
     m.player.observeField("closed", "closePlayer")
     m.player.setFocus(true)
     m.player.request = req
+    markScreen()
 end sub
 
 sub closePlayer()
     if m.player = invalid then return
     m.overlay.removeChild(m.player)
     m.player = invalid
+    markScreen()
     if m.details <> invalid then
         m.details.callFunc("refreshProgress", {})
         m.details.callFunc("focusIn", {})

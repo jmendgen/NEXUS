@@ -10,7 +10,10 @@
         <HomeView id="home"/>
         <DiscoverView id="discover" visible="false"/>
         <LiveView id="live" visible="false"/>
-        <RetroView id="retro" visible="false"/>
+        <TrailersView id="trailers" visible="false"/>
+        <RetroView id="nexustv" visible="false" api="/api/nexustv" section="Nexus TV" accent="0xE04A3FFF"
+          subtitle="COMPUTERS &amp; TECH TV  ·  1980s – 2010s  ·  10 CHANNELS  ·  INTERNET ARCHIVE"/>
+        <RadioView id="radio" visible="false"/>
         <MusicView id="music" visible="false"/>
         <SettingsView id="settings" visible="false"/>
       </Group>

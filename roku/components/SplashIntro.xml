@@ -21,6 +21,12 @@
       <Group id="L2" translation="[545,270]" opacity="0"><Poster uri="pkg:/images/letter-X.png" width="190" height="170"/></Group>
       <Group id="L3" translation="[725,270]" opacity="0"><Poster uri="pkg:/images/letter-U.png" width="190" height="170"/></Group>
       <Group id="L4" translation="[905,270]" opacity="0"><Poster uri="pkg:/images/letter-S.png" width="190" height="170"/></Group>
+      <!-- little red heart that pops out of the final "S" and rises (outer group = position/opacity, inner = scale) -->
+      <Group id="heartG" translation="[1072,277]" opacity="0">
+        <Group id="heartS" scale="[0,0]">
+          <Poster uri="pkg:/images/intro-heart.png" translation="[-36,-36]" width="72" height="72"/>
+        </Group>
+      </Group>
       <Rectangle id="line" translation="[640,447]" width="0" height="2" color="0xDCE8FFFF"/>
       <Group id="tagG" translation="[0,463]" opacity="0">
         <Label id="tag" width="1280" horizAlign="center" color="0x9FB4DCFF" text="S T R E A M I N G     N E T W O R K"/>

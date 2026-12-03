@@ -17,6 +17,7 @@ Run:   python3 server.py            (defaults to 0.0.0.0:8787)
        python3 server.py --port 9000
 """
 import argparse
+import html
 import collections
 import ipaddress
 import json
@@ -27,7 +28,6 @@ import re
 import shutil
 import subprocess
 import sys
-import ssl
 import threading
 import time
 import urllib.error
@@ -38,18 +38,33 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from xml.sax.saxutils import escape as xml_escape
 
+import adrank
 import compat
+import hls
+import imdb_ratings
+import devperf
+import handoff
+import netmon as netmon_mod
+import shaper as shaper_mod
+import agent_connect
+import agent_run
 import fast
+import trailers as trailers_mod
+import kickchat
+import radiolive
+import tls
 import mkv
 import meter as meter_mod
 import mcp_recs
 import youtube
 import directors
+import roku_images
 import trickplay
 import music as music_mod
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(ROOT, "data")
+TRAILER_THUMBS = os.path.join(DATA_DIR, "trailer_thumbs")   # mirrored Trailer+ thumbnails (gitignored)
 MEDIA_DIR = os.path.join(ROOT, "media")
 ADMIN_DIR = os.path.join(ROOT, "admin")
 DB_PATH = os.path.join(DATA_DIR, "db.json")
@@ -90,6 +105,30 @@ class DB:
         self.data.setdefault("youtube", [dict(e) for e in youtube.DEFAULTS])
         self.data.setdefault("stats", {"impressions": {}, "completes": {}, "plays": {}})
         self.data.setdefault("fast", fast.default_config())
+        self.data.pop("news", None)                 # News TV was replaced by Nexus TV
+        self.data.setdefault("nexustv", fast.default_config(fast.NEXUS_CHANNELS))
+        prefixes = {c["id"]: c["excludePrefix"] for c in fast.NEXUS_CHANNELS if c.get("excludePrefix")}
+        for c in self.data["nexustv"]["channels"]:          # configs saved before excludePrefix existed
+            if c["id"] in prefixes and "excludePrefix" not in c:
+                c["excludePrefix"] = prefixes[c["id"]]
+        self.data.setdefault("radio", fast.default_config(fast.RADIO_CHANNELS))
+        self.data.setdefault("trailers", fast.default_config(trailers_mod.TRAILER_CHANNELS))
+        self.data.setdefault("trailerStats", {})          # viewer -> {genre: trailers opened/watched}
+        self.data.setdefault("trailerWant", {})           # viewer -> [trailer keys marked Want to see]
+        for c in self.data["trailers"]["channels"]:         # configs saved before the year limit existed
+            if c.get("source") == "archive" and "years" not in c:
+                c["years"] = list(trailers_mod.CLASSIC_YEARS)
+        added = self.data.setdefault("trailersAdded", [])   # channels added to existing configs (once each)
+        tch = self.data["trailers"]["channels"]
+        if "world" not in added and not any(c["id"] == "world" for c in tch):
+            new = next(dict(c, enabled=True, pin=[], exclude=[]) for c in trailers_mod.TRAILER_CHANNELS if c["id"] == "world")
+            for c in tch:
+                if c.get("number", 99) >= new["number"]:
+                    c["number"] = c.get("number", 99) + 1
+            at = next((i for i, c in enumerate(tch) if c.get("number", 99) > new["number"]), len(tch))
+            tch.insert(at, new)
+        if "world" not in added:
+            added.append("world")
         self._rr = 0  # round-robin cursor
 
     def save(self):
@@ -111,9 +150,29 @@ class DB:
 
 
 db = None  # set in main()
+kick = None  # kickchat.KickChat, set in main()
+live_relay = radiolive.LiveRelay()   # live radio in pieces, for the BrightScript simulator only
+_sim_clients = {}                    # client ip -> (checked at, is the BrightScript simulator)
+
+
+def is_simulator(ip):
+    hit = _sim_clients.get(ip)
+    if hit and time.time() - hit[0] < 600:
+        return hit[1]
+    sim = handoff.simulator(ip)
+    _sim_clients[ip] = (time.time(), sim)
+    return sim
 tv = None  # fast.FastEngine, set in main()
+nexustv = None  # fast.FastEngine for Nexus TV (Internet Archive computers & tech TV), set in main()
+radio = None  # fast.FastEngine for NEXUS Radio (Internet Archive oldtimeradio, 1980s-90s), set in main()
+trl = None  # trailers.TrailerEngine for Trailer+ (KinoCheck + public-domain classic trailers), set in main()
+CHANNEL_EXTRAS = ("region", "band", "freq", "kind", "tagline")
+TRAILER_AD_MAX = 30   # Trailer+ classic channels: longest ad (seconds) before or between trailers
 music = None  # music.Music, set in main()
 meter = meter_mod.Meter()
+netmon = netmon_mod.NetMonitor()
+shaper = shaper_mod.Shaper()
+netmon.limit_info = lambda ip: (shaper.limit_for(ip), shaper.changed_at)
 viewers = None  # mcp_recs.Viewers, set in main()
 recs_mcp = None  # mcp_recs.RecsMCP, set in main()
 _media_info_cache = {}
@@ -162,6 +221,14 @@ def resource_title(res):
     """Map a metered resource (media path, music:/live: key) to a human title."""
     if res.startswith(("music:", "live:")):
         return res.split(":", 1)[1]
+    if "/hls/" in res:                                   # adaptive ladder segment -> the title of its source video
+        key = res.split("/hls/", 1)[1].split("/", 1)[0]
+        for t in db.data["titles"]:
+            for e in [t] + t.get("episodes", []):
+                full = local_media(e.get("video", ""))
+                if full and hls.key_for(full) == key:
+                    return t["title"] if e is t else f"{t['title']} S{e.get('season', 1)}E{e.get('episode', 1)}"
+        return "HLS · " + key
     base = res.replace(".sim.mkv", "")
     for t in db.data["titles"]:
         if t.get("video") and os.path.splitext(t["video"])[0] == os.path.splitext(base)[0]:
@@ -314,12 +381,33 @@ def parse_time(v):
         return 0
 
 
-def pick_ads(n, exclude=None):
-    """Ad decisioning: choose n ads from the enabled pool according to the rotation strategy."""
-    pool = [a for a in db.data["ads"] if a.get("enabled", True) and (a.get("file") or a.get("url"))]
+def ad_pool():
+    return [a for a in db.data["ads"] if a.get("enabled", True) and (a.get("file") or a.get("url"))]
+
+
+def ad_context(title=None, viewer=""):
+    """What the smart picker knows about a break: the title's genres and rating plus the viewer."""
+    v = viewers.get(viewer) if viewer and viewers else None
+    return {"genres": list((title or {}).get("genres") or []), "rating": (title or {}).get("rating") or "",
+            "viewer": viewer or "", "parental": ((v or {}).get("parental") or {}).get("maxRating") or ""}
+
+
+def ad_len(a):
+    return float(a.get("duration", 10) or 10)
+
+
+def pick_ads(n, exclude=None, ctx=None, max_len=None):
+    """Ad decisioning: choose n ads from the enabled pool according to the rotation strategy.
+    max_len (seconds): only ads that can play to the end in the time available (PIP over a title)."""
+    pool = ad_pool()
+    if max_len is not None:
+        pool = [a for a in pool if ad_len(a) <= max_len]
     if not pool or n <= 0:
         return []
     strategy = db.data["settings"].get("rotation", "round-robin")
+    if strategy == "smart":
+        with db.lock:
+            return adrank.pick(pool, n, ctx or {}, db.data["stats"], exclude or ())
     chosen = []
     with db.lock:
         for _ in range(n):
@@ -340,6 +428,47 @@ def pick_ads(n, exclude=None):
 SPRITE_TOOL = os.path.join(os.path.dirname(ROOT), "tools", "build", "ad_sprites")
 _sprite_lock = threading.Lock()
 _sprite_busy = set()
+_sprite_slots = threading.Semaphore(3)
+_sprite_build = threading.Lock()
+
+
+class CIDict(dict):
+    """JSON object whose keys are matched case-insensitively. Real Roku players lower-case the keys of
+    BrightScript objects in FormatJson ("titleId" arrives as "titleid"; the simulator keeps the case), so
+    every request body is read through this. Keys keep the spelling they were sent with."""
+
+    def __init__(self, *a, **kw):
+        super().__init__(*a, **kw)
+        self._low = {k.lower(): k for k in self if isinstance(k, str)}
+
+    def _key(self, k):
+        if isinstance(k, str) and not super().__contains__(k):
+            return self._low.get(k.lower(), k)
+        return k
+
+    def __getitem__(self, k):
+        return super().__getitem__(self._key(k))
+
+    def __contains__(self, k):
+        return super().__contains__(self._key(k))
+
+    def get(self, k, default=None):
+        return super().get(self._key(k), default)
+
+    def __setitem__(self, k, v):
+        super().__setitem__(k, v)
+        if isinstance(k, str):
+            self._low[k.lower()] = k
+
+    def pop(self, k, *default):
+        return super().pop(self._key(k), *default)
+
+
+# PIP flip-book: 6x6 frames of 320x180 per 1920x1080 sheet = 36 frames, 3.6 s at 10 fps. A Roku Premiere
+# decodes roughly 1.5 megapixels of JPEG a second; 24 fps at 256x144 still froze briefly on the TV, so this
+# trades frame rate for a sheet that covers over twice its decode time. SPRITE_BLUR softens each frame
+# (Gaussian sigma in frame pixels) so the upscaled window looks soft rather than blocky.
+SPRITE_W, SPRITE_FPS, SPRITE_BLUR = 320, 10, 0.3
 
 
 def sprite_dir(ad_id):
@@ -357,10 +486,15 @@ def sprite_meta(ad_id):
     return None
 
 
+def _sprites_current(meta):
+    return bool(meta) and meta.get("frameWidth") == SPRITE_W and float(meta.get("fps") or 0) == SPRITE_FPS \
+        and float(meta.get("blur") or 0) == SPRITE_BLUR
+
+
 def ensure_sprites(ad, wait=False):
     """Make the PIP flip-book sheets for an ad (tools/ad_sprites, AVFoundation)."""
     src = ad.get("file")
-    if not src or re.match(r"^https?://", src) or sprite_meta(ad["id"]):
+    if not src or re.match(r"^https?://", src) or _sprites_current(sprite_meta(ad["id"])):
         return
     full = os.path.join(ROOT, src)
     if not os.path.isfile(full):
@@ -368,20 +502,26 @@ def ensure_sprites(ad, wait=False):
 
     def run():
         try:
-            tool_src = os.path.join(os.path.dirname(ROOT), "tools", "ad_sprites.swift")
-            if not os.path.exists(SPRITE_TOOL) or os.path.getmtime(SPRITE_TOOL) < os.path.getmtime(tool_src):
-                os.makedirs(os.path.dirname(SPRITE_TOOL), exist_ok=True)
-                subprocess.run(["swiftc", "-O", tool_src, "-o", SPRITE_TOOL], check=True, capture_output=True, timeout=600)
-            out = sprite_dir(ad["id"])
-            if os.path.isdir(out):
-                shutil.rmtree(out)
-            r = subprocess.run([SPRITE_TOOL, full, out, "10", "640"], capture_output=True, text=True, timeout=600)
-            print(f"[pip] {ad['id']}: {(r.stdout or r.stderr).strip()}")
-        except Exception as e:  # noqa: BLE001
-            print(f"[pip] {ad['id']}: sprite generation failed: {e}")
+            with _sprite_slots:                 # a few at a time: each one decodes a whole video
+                _make()
         finally:
             with _sprite_lock:
                 _sprite_busy.discard(ad["id"])
+
+    def _make():
+        try:
+            tool_src = os.path.join(os.path.dirname(ROOT), "tools", "ad_sprites.swift")
+            with _sprite_build:
+                if not os.path.exists(SPRITE_TOOL) or os.path.getmtime(SPRITE_TOOL) < os.path.getmtime(tool_src):
+                    os.makedirs(os.path.dirname(SPRITE_TOOL), exist_ok=True)
+                    subprocess.run(["swiftc", "-O", tool_src, "-o", SPRITE_TOOL], check=True, capture_output=True, timeout=600)
+            out = sprite_dir(ad["id"])
+            if os.path.isdir(out):
+                shutil.rmtree(out)
+            r = subprocess.run([SPRITE_TOOL, full, out, str(SPRITE_FPS), str(SPRITE_W), str(SPRITE_BLUR)], capture_output=True, text=True, timeout=600)
+            print(f"[pip] {ad['id']}: {(r.stdout or r.stderr).strip() or f'exit code {r.returncode}'}")
+        except Exception as e:  # noqa: BLE001
+            print(f"[pip] {ad['id']}: sprite generation failed: {e}")
 
     with _sprite_lock:
         if ad["id"] in _sprite_busy:
@@ -398,7 +538,10 @@ def ad_payload(a, base):
     pip = None
     if meta:
         rel = "media/" + os.path.relpath(sprite_dir(a["id"]), MEDIA_DIR).replace(os.sep, "/")
-        pip = dict(meta, sheets=[f"{base}/{rel}/{n}" for n in meta["sheets"]])
+        # ?v= changes whenever the sheets are regenerated: players cache images by URL, and an old sheet
+        # with a different grid would be cut into the wrong frames
+        v = int(os.path.getmtime(os.path.join(sprite_dir(a["id"]), "sprites.json")))
+        pip = dict(meta, sheets=[f"{base}/{rel}/{n}?v={v}" for n in meta["sheets"]])
     return {
         "id": a["id"],
         "name": a.get("name", ""),
@@ -406,20 +549,49 @@ def ad_payload(a, base):
         "duration": float(a.get("duration", 10) or 10),
         "advertiser": a.get("advertiser", ""),
         "streamFormat": stream_format(a.get("file") or a.get("url")),
+        "skipAfter": int(a.get("skipAfter") or 0),
         "pip": pip,
     }
 
 
-def build_ad_schedule(title, duration, base):
+def build_ad_schedule(title, duration, base, viewer=""):
     cfg = resolve_ad_config(title)
+    ctx = ad_context(title, viewer)
     s = db.data["settings"]
+    fmt = s.get("adFormat", "break")
     sched = {"enabled": cfg["enabled"], "preroll": [], "midrolls": [],
-             "format": s.get("adFormat", "break"), "pipSize": int(s.get("pipSize", 25))}
+             "format": fmt, "pipSize": int(s.get("pipSize", 25))}
     if not cfg["enabled"]:
         return sched
+    # Picture-in-picture ads play OVER the title, so each one must finish before the title ends and
+    # before the next PIP break starts (the app shows its "pre-roll" 4 s in). Full-screen breaks pause
+    # the title, so any length fits there.
+    # "both": the pre-roll is a full-screen break (nothing to overlay yet) and the mid-rolls alternate,
+    # picture-in-picture first, then full-screen. Every break carries its own "format" for the app.
+    busy_until = 0.0
+
+    def fit(start, n, exclude=None, pip=False):
+        nonlocal busy_until
+        pip = pip and duration > 0
+        room = duration - 2 - start if pip else None
+        pod = []
+        for _ in range(n):                     # one at a time, so a PIP pod fits the time left
+            mine = {a["id"] for a in pod}
+            got = pick_ads(1, exclude=(exclude or set()) | mine, ctx=ctx, max_len=room)
+            if not got and exclude:            # every ad already ran in this viewing: allow repeats
+                got = pick_ads(1, exclude=mine, ctx=ctx, max_len=room)
+            if not got or got[0]["id"] in mine:
+                break
+            pod += got
+            if room is not None:
+                room -= ad_len(got[0])
+        if pip and pod:
+            busy_until = start + sum(ad_len(a) for a in pod) + 2
+        return pod
+
     used = set()
     if cfg["preroll"]:
-        sched["preroll"] = [ad_payload(a, base) for a in pick_ads(cfg["prerollPodSize"])]
+        sched["preroll"] = [ad_payload(a, base) for a in fit(4, cfg["prerollPodSize"], pip=fmt == "pip")]
         used = {a["id"] for a in sched["preroll"]}
     if cfg["midroll"]:
         offsets = list(cfg["midrollOffsets"])
@@ -428,12 +600,20 @@ def build_ad_schedule(title, duration, base):
             while t < duration - 15:  # never put a break in the last 15 seconds
                 offsets.append(t)
                 t += cfg["midrollInterval"]
+        n_mid = 0
         for off in offsets:
             if duration and off >= duration:
                 continue
-            pod = [ad_payload(a, base) for a in pick_ads(cfg["podSize"], exclude=used)]
+            brk = "pip" if fmt == "pip" or (fmt == "both" and n_mid % 2 == 0) else "break"
+            if off < busy_until:
+                off = int(busy_until + 0.999)   # the previous PIP ad is still on screen: start after it
+                if off >= duration - 15:
+                    continue
+            pod = [ad_payload(a, base) for a in fit(off, cfg["podSize"], exclude=used, pip=brk == "pip")]
+            used |= {a["id"] for a in pod}          # no repeats within one viewing while others are left
             if pod:
-                sched["midrolls"].append({"offset": off, "ads": pod})
+                sched["midrolls"].append({"offset": off, "ads": pod, "format": brk})
+                n_mid += 1
     return sched
 
 
@@ -441,16 +621,8 @@ def https_get(url, timeout=8, headers=None):
     h = {"User-Agent": UA, "Accept": "application/json, text/plain, */*"}
     h.update(headers or {})
     req = urllib.request.Request(url, headers=h)
-    ctx = ssl.create_default_context()
-    try:
-        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
-    except ssl.SSLError:
-        # macOS python.org builds sometimes lack root certs ("Install Certificates.command")
-        return urllib.request.urlopen(req, timeout=timeout, context=ssl._create_unverified_context())
-    except urllib.error.URLError as e:
-        if isinstance(getattr(e, "reason", None), ssl.SSLError):
-            return urllib.request.urlopen(req, timeout=timeout, context=ssl._create_unverified_context())
-        raise
+    # certificates are always verified (tls.py finds root certificates when this Python ships without them)
+    return urllib.request.urlopen(req, timeout=timeout, context=tls.CONTEXT)
 
 
 # --------------------------------------------------------------------------- subtitles (SRT / WebVTT)
@@ -551,6 +723,16 @@ def kick_lookup(slug):
     return info
 
 
+def live_initials(name):
+    """Two letters for a streamer's avatar circle: 'Adin Ross' -> AR, 'BigBoss' -> BB, 'bistecone' -> BI."""
+    words = [w for w in re.split(r"[\s_.\-]+", (name or "").strip()) if w]
+    if len(words) >= 2:
+        return (words[0][0] + words[1][0]).upper()
+    w = words[0] if words else "?"
+    caps = [ch for ch in w[1:] if ch.isupper()]
+    return (w[0] + (caps[0] if caps else w[1:2])).upper()
+
+
 def live_status(ch, base):
     """Return the app-facing description of a live channel incl. a playable URL."""
     out = {
@@ -558,7 +740,10 @@ def live_status(ch, base):
         "source": ch.get("source", "kick"), "delivery": ch.get("delivery", "direct"),
         "description": ch.get("description", ""), "category": ch.get("category", ""),
         "avatar": abs_url(base, ch.get("avatar", "")), "streamTitle": "", "viewers": 0,
-        "isLive": False, "url": "", "note": "",
+        "isLive": False, "url": "", "note": "", "thumbnail": "",
+        "initials": live_initials(ch.get("name") or ch.get("slug", "")),
+        # generated placeholder avatars (media/images/live-N-avatar.png) are drawn by the app instead
+        "avatarCustom": bool(ch.get("avatar")) and not re.search(r"live-\d+-avatar\.png$", ch.get("avatar", "")),
     }
     upstream = ""
     if ch.get("source") == "kick" and ch.get("slug"):
@@ -566,8 +751,11 @@ def live_status(ch, base):
         if k["ok"]:
             out.update({"isLive": k["isLive"], "streamTitle": k.get("streamTitle", ""),
                         "viewers": k.get("viewers", 0), "category": k.get("category") or out["category"]})
+            if k["isLive"] and k.get("thumbnail"):
+                out["thumbnail"] = k["thumbnail"]          # Kick's live frame grab, used by the Live card preview
             if k.get("avatar") and ch.get("useKickAvatar", False):
                 out["avatar"] = k["avatar"]
+                out["avatarCustom"] = True
             upstream = k["playbackUrl"] if k["isLive"] else ""
             if not k["isLive"]:
                 out["note"] = "Channel is offline on Kick"
@@ -587,21 +775,126 @@ def live_status(ch, base):
     return out
 
 
-def retro_guide(hours):
-    """Upcoming Retro TV programmes per channel, for the MCP agent (get_retro_guide / publish_retro_picks)."""
+NEW_DAYS = 14      # a title counts as new for this long after it was added (or while tagged "new")
+
+
+def is_new(t):
+    """New Arrivals: tagged "new" by hand, or added in the last NEW_DAYS days."""
+    return "new" in (t.get("tags") or []) or time.time() - int(t.get("added") or 0) < NEW_DAYS * 86400
+
+
+def ads_allowed(lic):
+    """May an ad run next to a programme with this licence? Public domain or a Creative Commons licence
+    without NonCommercial. Retro TV only ever picks such programmes; Nexus TV also carries NC shows,
+    which stay ad-free."""
+    lic = (lic or "").lower()
+    return ("publicdomain" in lic or "creativecommons" in lic) and "-nc" not in lic
+
+
+_now_playing = {}
+
+
+def icy_now_playing(stream_url):
+    """(title, artist) from the Icecast/Shoutcast "StreamTitle='Artist - Title'" metadata inside the stream:
+    reads up to one metadata block (a few KB of audio) and hangs up."""
+    with https_get(stream_url, timeout=8, headers={"Icy-MetaData": "1", "Accept": "*/*"}) as r:
+        every = int(r.headers.get("icy-metaint") or 0)
+        if not every or every > 256 * 1024:
+            return "", ""
+        r.read(every)
+        size = (r.read(1) or b"\0")[0] * 16
+        meta = r.read(size).rstrip(b"\0").decode("utf-8", "replace")
+    m = re.search(r"StreamTitle='(.*?)';", meta)
+    text = html.unescape(m.group(1)).strip() if m else ""
+    if " - " in text:
+        artist, title = text.split(" - ", 1)
+        return title.strip()[:120], artist.strip()[:80]
+    return text[:120], ""
+
+
+def radio_now_playing(ch):
+    """(title, composer/artist) for a live station from its optional nowPlayingUrl, cached 20 s.
+    Understands the {"nowPlaying": {"record": {...}}} shape (Amperwave/Zoomer stations) and plain
+    {"title", "artist"} JSON; anything else falls back to the station's tagline."""
+    url = ch.get("nowPlayingUrl") or ""
+    if not url:
+        return "", ""
+    if url == "icy":                                     # the song title the stream itself carries
+        url = "icy:" + ch["streamUrl"]
+    hit = _now_playing.get(url)
+    if hit and time.time() - hit[0] < 20:
+        return hit[1]
+    out = ("", "")
+    try:
+        if url.startswith("icy:"):
+            out = icy_now_playing(url[4:])
+            _now_playing[url] = (time.time(), out)
+            return out
+        with https_get(url, timeout=6, headers={"Accept": "application/json"}) as r:
+            j = json.loads(r.read().decode("utf-8", "replace"))
+        rec = ((j.get("nowPlaying") or {}).get("record")) or j
+        title = html.unescape(str(rec.get("title") or "")).strip()
+        who = html.unescape(str(rec.get("composer") or rec.get("artist") or "")).strip()
+        who = re.sub(r"\s*\(\d{3,4}\s*-\s*\d{3,4}\)\s*[A-Z/]{0,8}$", "", who)        # "Igor Stravinsky (1882-1971) RUS" -> name
+        if title.isupper():
+            title = title.title()
+        if who.isupper():
+            who = who.title()
+        out = (title[:120], who[:80])
+    except Exception as e:  # noqa: BLE001
+        print(f"[radio] now playing for {ch['id']}: {e}")
+    _now_playing[url] = (time.time(), out)
+    return out
+
+
+def fast_admin(eng, key):
+    """Channels and line-up status for the admin's Retro TV / Nexus TV tabs, with how many programmes in
+    each pool may carry ads."""
+    status = {}
+    for c in db.data[key]["channels"]:
+        st = dict(eng.status(c["id"]))
+        progs = (eng.pools.get(c["id"]) or {}).get("programs") or []
+        st["adOk"] = sum(1 for p in progs if ads_allowed(p.get("license")))
+        status[c["id"]] = st
+    return {"channels": db.data[key]["channels"], "status": status}
+
+
+def renumber_radio():
+    """Radio channel numbers follow the preset keys: the live stations that are on take 1..L in their list order,
+    the archive stations that are on follow from L+1 (in their current order), and stations that are off are
+    numbered after those so they keep their place if switched back on. Call with db.lock held."""
+    live = db.data.setdefault("radioLive", {"stations": []})["stations"]
+    arch = sorted(db.data.get("radio", {}).get("channels", []), key=lambda c: c.get("number", 99))
+    db.data["radio"]["channels"] = arch
+    on = lambda c: c.get("enabled", True) is not False
+    order = [c for c in live if on(c) and c.get("streamUrl")] + [c for c in arch if on(c)]
+    order += [c for c in live if c not in order] + [c for c in arch if c not in order]
+    changed = False
+    for n, c in enumerate(order, 1):
+        if c.get("number") != n:
+            c["number"], changed = n, True
+    return changed
+
+
+def retro_guide(hours, which="retro"):
+    """Upcoming programmes per channel of Retro TV or Nexus TV, for the MCP agent (get_retro_guide / publish_retro_picks)."""
+    eng = {"nexustv": nexustv, "trailers": trl}.get(which, tv)
     now = time.time()
     out = []
-    for c in tv.channels():
+    for c in eng.channels():
         progs = [{"title": p["title"], "show": p.get("show", ""), "start": p["start"], "end": p["end"],
                   "local": time.strftime("%a %H:%M", time.localtime(p["start"])), "minutes": round((p["end"] - p["start"]) / 60)}
-                 for p in tv.programmes_between(c["id"], now, now + hours * 3600) if p["end"] > now]
+                 for p in eng.programmes_between(c["id"], now, now + hours * 3600) if p["end"] > now]
         out.append({"channel": c["id"], "number": c.get("number"), "name": c["name"], "programmes": progs})
     return out
 
 
-def retro_pick(cid, prog):
-    """The agent's pick for a channel if it is this programme (matched by start time)."""
-    p = ((viewers.shared("retroPicks") or {}).get("picks") or {}).get(cid)
+def retro_pick(cid, prog, eng=None):
+    """The agent's pick for a channel if it is this programme (matched by start time).
+    Retro TV and Nexus TV keep separate picks (mcp_recs.PICK_KEYS)."""
+    key = mcp_recs.PICK_KEYS["nexustv"] if eng is not None and eng is nexustv else \
+        mcp_recs.PICK_KEYS["trailers"] if eng is not None and eng is trl else mcp_recs.PICK_KEYS["retro"]
+    p = ((viewers.shared(key) or {}).get("picks") or {}).get(cid)
     if p and prog and p["start"] == prog.get("start"):
         return p
     return None
@@ -614,7 +907,8 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- plumbing
     def log_message(self, fmt, *args):
-        if not self.path.startswith("/media/") or "--verbose" in sys.argv:
+        if "--verbose" in sys.argv or not self.path.startswith(("/media/", "/api/telemetry", "/api/admin/live-stats", "/api/track",
+                                                                                   "/api/device/heartbeat", "/api/admin/device-perf", "/api/stats/client")):
             print("[%s] %s %s" % (time.strftime("%H:%M:%S"), self.address_string(), fmt % args))
 
     @property
@@ -657,7 +951,7 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n) if n else b"{}"
         try:
-            return json.loads(raw.decode("utf-8") or "{}")
+            return json.loads(raw.decode("utf-8") or "{}", object_hook=CIDict)
         except json.JSONDecodeError:
             return None
 
@@ -690,6 +984,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.api_home(q)
             if path == "/mcp":
                 return self.send_json({"error": "This MCP endpoint uses POST (Streamable HTTP, JSON responses)."}, 405)
+            if path == "/api/admin/agents/connect":
+                return self.send_json(self.agent_connect_status())
             if path == "/api/admin/agents":
                 return self.api_agents()
             if path == "/api/catalog":
@@ -708,7 +1004,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/stats/client":
                 me = self.client_address[0]
                 streams = [dict(x, title=resource_title(x["resource"])) for x in meter.active(me, idle=60) if x["kind"] != "image"]
-                return self.send_json({"client": me, "now": int(time.time()), "streams": streams})
+                return self.send_json({"client": me, "now": int(time.time()), "streams": streams, "perf": devperf.latest(me)})
+            if path == "/api/admin/device-perf":
+                return self.send_json({"devices": devperf.snapshot()})
             if path == "/api/admin/live-stats":
                 snap = meter.snapshot()
                 act = [dict(x, title=resource_title(x["resource"])) for x in meter.active() if x["kind"] != "image"]
@@ -716,8 +1014,12 @@ class Handler(BaseHTTPRequestHandler):
                 for res, b in snap.pop("topResources"):
                     if "/images/" not in res:                  # artwork isn't streaming traffic
                         per_title[resource_title(res)] += b
+                rates = collections.Counter()
+                for a in act:
+                    rates[a["client"]] += a["bps"]
                 snap.update({"active": act, "clients": len({a["client"] for a in act}),
-                             "perTitle": per_title.most_common(10)})
+                             "perTitle": per_title.most_common(10), "devices": netmon.snapshot(rates, meter.active(idle=60)),
+                             "lab": dict(shaper.config(), switches=netmon.switch_log()[:10])})
                 return self.send_json(snap)
             if path == "/api/music":
                 return self.send_json(music.shows(self.base))
@@ -735,13 +1037,57 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/api/fast/tune/([^/]+)$", path)
             if m:
                 return self.api_fast_tune(m.group(1), q)
+            if path == "/api/radio/epg":
+                return self.api_fast_epg(q, radio)
+            m = re.match(r"^/api/radio/tune/([^/]+)$", path)
+            if m:
+                return self.api_fast_tune(m.group(1), q, radio)
+            m = re.match(r"^/api/radio/live/([^/]+)/piece\.mp3$", path)
+            if m:
+                return self.radio_live_piece(m.group(1))
+            if path == "/api/admin/radio/live":
+                return self.send_json({"stations": db.data.setdefault("radioLive", {"stations": []})["stations"]})
+            if path.startswith("/api/radio/stream"):                 # file name in the path = format hint
+                return self.radio_stream((q.get("u") or [""])[0], float((q.get("f") or ["0"])[0] or 0))
+            if path == "/api/admin/radio":
+                return self.send_json(fast_admin(radio, "radio"))
+            if path == "/api/trailers/rows":
+                return self.api_trailer_rows(q)
+            m = re.match(r"^/trl/thumb/([A-Za-z0-9._-]{1,120})\.jpg$", path)
+            if m:
+                return self.api_trailer_thumb(m.group(1))
+            if path == "/api/trailers/epg":
+                return self.api_fast_epg(q, trl)
+            m = re.match(r"^/api/trailers/tune/([^/]+)$", path)
+            if m:
+                return self.api_fast_tune(m.group(1), q, trl)
+            if path == "/api/admin/trailers":
+                return self.send_json(dict(fast_admin(trl, "trailers"), summary=trl.summary(),
+                                           stats=db.data.get("trailerStats") or {}))
+            if path == "/api/nexustv/epg":
+                return self.api_fast_epg(q, nexustv)
+            m = re.match(r"^/api/nexustv/tune/([^/]+)$", path)
+            if m:
+                return self.api_fast_tune(m.group(1), q, nexustv)
+            if path == "/api/admin/nexustv":
+                return self.send_json(fast_admin(nexustv, "nexustv"))
             if path == "/api/admin/fast":
-                return self.send_json({"channels": db.data["fast"]["channels"],
-                                       "status": {c["id"]: tv.status(c["id"]) for c in db.data["fast"]["channels"]}})
+                return self.send_json(fast_admin(tv, "fast"))
             if path == "/api/youtube":
                 return self.send_json({"items": youtube.public(db.data["youtube"], self.base, https_get)})
             if path == "/api/admin/youtube":
                 return self.send_json({"items": db.data["youtube"]})
+            if path == "/api/actors":
+                return self.send_json({"actors": [{k: a[k] for k in ("name", "catalogCount", "catalogTitles")}
+                                                  for a in directors.catalog_actors(db.data["titles"])]})
+            if path == "/api/actors/filmography":
+                name = (q.get("name") or [""])[0].strip()
+                actors = directors.catalog_actors(db.data["titles"])
+                if name not in [a["name"] for a in actors]:
+                    return self.error(404, "not a catalogue actor")
+                directors.set_hints(actors)
+                return self.send_json(directors.public(directors.get(name, https_get, directors.ACTOR),
+                                                       db.data["titles"], self.base))
             if path == "/api/directors":
                 return self.send_json({"directors": directors.catalog_directors(db.data["titles"])})
             if path == "/api/directors/filmography":
@@ -801,6 +1147,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if path == "/api/live":
                 return self.send_json({"channels": [live_status(c, self.base) for c in db.data["live"]]})
+            m = re.match(r"^/api/live/chat/([^/]+)$", path)
+            if m:
+                return self.api_live_chat(m.group(1), q)
             m = re.match(r"^/api/live/([^/]+)$", path)
             if m:
                 ch = db.live(m.group(1))
@@ -812,17 +1161,32 @@ class Handler(BaseHTTPRequestHandler):
                 return self.hls_proxy((q.get("u") or [""])[0])
             m = re.match(r"^/vast/([^/]+)\.xml$", path)
             if m:
-                return self.vast(m.group(1))
+                return self.vast(m.group(1), (q.get("viewer") or [""])[0][:64])
             m = re.match(r"^/vmap/([^/]+)\.xml$", path)
             if m:
-                return self.vmap(m.group(1))
+                return self.vmap(m.group(1), (q.get("viewer") or [""])[0][:64])
+            if path == "/api/track":                      # VAST tracking pixels
+                return self.api_track(q)
+            if path == "/api/admin/ads/explain":
+                return self.api_ad_explain(q)
             if path == "/api/subtitles":
                 return self.api_subtitles((q.get("path") or [""])[0])
             if path == "/api/genres":
                 return self.send_json({"genres": self.genres()})
             # ---- admin reads
             if path == "/api/admin/db":
-                return self.send_json(db.data)
+                out = dict(db.data)
+                if "kickApp" in out:                      # never hand the Kick client secret to a browser
+                    out["kickApp"] = kick.public_cfg()
+                return self.send_json(out)
+            if path == "/api/admin/kick":
+                return self.send_json(kick.status())
+            if path == "/api/admin/shaper":
+                return self.send_json(shaper.config())
+            if path == "/api/admin/imdb":
+                return self.send_json(imdb_ratings.status())
+            if path == "/api/admin/hls":
+                return self.send_json(dict(hls.overview(), titles=self.hls_titles()))
             if path == "/api/admin/files":
                 return self.api_files()
             if path == "/api/admin/compat":
@@ -844,16 +1208,58 @@ class Handler(BaseHTTPRequestHandler):
             return self.api_mcp()
         if path == "/api/watch":
             return self.api_watch()
+        if path == "/api/telemetry":
+            body = self.read_json() or {}
+            netmon.record(self.client_address[0], body)
+            devperf.heartbeat(self.client_address[0], {"viewer": body.get("viewer"), "screen": "Player"})
+            return self.send_json({"ok": True})
+        if path == "/api/device/heartbeat":
+            devperf.heartbeat(self.client_address[0], self.read_json() or {})
+            return self.send_json({"ok": True})
+        if path == "/api/handoff":
+            return self.api_handoff()
+        if path == "/api/trailers/want":
+            return self.api_trailer_want()
+        if path in ("/api/trailers/open", "/api/trailers/watched"):
+            return self.api_trailer_event(path.endswith("/open"))
         if path == "/api/youtube/launch":
             return self.api_youtube_launch()
         if path in ("/api/viewer/list", "/api/viewer/rate", "/api/viewer/parental", "/api/viewer/pin"):
             return self.api_viewer_write(path.rsplit("/", 1)[1])
+        if path == "/api/admin/viewers/merge":
+            body = self.read_json() or {}
+            into, srcs = str(body.get("into") or ""), [str(x) for x in (body.get("from") or [])]
+            if viewers.get(into) is None:
+                return self.error(404, "unknown viewer to merge into")
+            done = [x for x in srcs if viewers.merge(x, into)]
+            print(f"[viewers] merged {', '.join(done) or 'nothing'} into {into}", flush=True)
+            return self.send_json({"ok": True, "merged": done, "into": into})
+        if path == "/api/admin/viewers/delete":
+            vid = (q.get("viewer") or [""])[0]
+            if not viewers.delete(vid):
+                return self.error(404, "unknown viewer")
+            print(f"[viewers] deleted {vid}", flush=True)
+            return self.send_json({"ok": True})
+        if path == "/api/admin/viewers/parental":                # change the rating limit, keep the PIN
+            vid = (q.get("viewer") or [""])[0]
+            mr = (q.get("maxRating") or [""])[0]
+            if viewers.get(vid) is None:
+                return self.error(404, "unknown viewer")
+            if mr and mr not in mcp_recs.RATING_LEVELS:
+                return self.error(400, "maxRating must be one of " + ", ".join(mcp_recs.RATING_LEVELS))
+            viewers.set_parental(vid, max_rating=mr)
+            print(f"[viewers] {vid} parental limit -> {mr or 'none'}", flush=True)
+            return self.send_json({"ok": True, "parental": viewers.parental(vid)})
         if path == "/api/admin/viewers/reset-parental":
             vid = (q.get("viewer") or [""])[0]
             if viewers.get(vid) is None:
                 return self.error(404, "unknown viewer")
             viewers.reset_parental(vid)
             return self.send_json({"ok": True})
+        if path == "/api/admin/kick/test":
+            return self.send_json(kick.test())
+        if path == "/api/admin/agents/connect":
+            return self.api_agent_connect()
         if path == "/api/admin/agents/clear":
             vid = (q.get("viewer") or [""])[0]
             if viewers.get(vid) is None:
@@ -883,12 +1289,13 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/admin/music/refresh":
             threading.Thread(target=music.build, kwargs={"force": True}, daemon=True).start()
             return self.send_json({"ok": True})
-        if path == "/api/admin/fast/refresh":
+        if path in ("/api/admin/fast/refresh", "/api/admin/nexustv/refresh", "/api/admin/radio/refresh",
+                    "/api/admin/trailers/refresh"):
             cid = (q.get("id") or [""])[0] or None
-            tv.refresh(cid)
+            {"fast": tv, "nexustv": nexustv, "radio": radio, "trailers": trl}[path.split("/")[3]].refresh(cid)
             return self.send_json({"ok": True, "refreshing": cid or "all"})
         if path == "/api/track":
-            return self.api_track()
+            return self.api_track(q)
         if path == "/api/admin/mirror":
             return self.api_mirror()
         return self.admin_write("POST", path, q)
@@ -923,6 +1330,8 @@ class Handler(BaseHTTPRequestHandler):
     def serve_file(self, full, cache=False, resource=None):
         if not os.path.isfile(full):
             return self.error(404, "file not found")
+        if resource and "/images/" not in resource:
+            shaper.delay(self.client_address[0])      # Network lab: extra latency
         size = os.path.getsize(full)
         ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
         start, end = 0, size - 1
@@ -951,24 +1360,36 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(length))
-        self.send_header("Cache-Control", "public, max-age=3600" if cache else "no-store")
+        # HLS ladders: never cached by the player, so every segment really crosses the network
+        # (the Wi-Fi monitor sees each level fetched, and Network lab limits apply on replays too)
+        no_cache = not cache or (resource is not None and "/hls/" in resource)
+        self.send_header("Cache-Control", "no-store" if no_cache else "public, max-age=3600")
         if status == 206:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()
         if self.command == "HEAD":
             return
+        # Network lab (shaper.py): per-TV bandwidth limit for media, artwork excluded
+        ip = self.client_address[0]
+        shaped = bool(resource) and "/images/" not in resource and shaper.limit_for(ip) > 0
+        piece = shaper.piece_size(ip, CHUNK) if shaped else CHUNK
+        lvl = re.search(r"/hls/[^/]+/(\d+)p/seg(\d+)\.m4s$", resource or "")
+        if lvl and self.command != "HEAD":
+            netmon.cdn_fetch(ip, int(lvl.group(1)), int(lvl.group(2)))   # which level this TV is downloading now
         with open(full, "rb") as f:
             f.seek(start)
             remaining = length
             while remaining > 0:
-                buf = f.read(min(CHUNK, remaining))
+                buf = f.read(min(piece, remaining))
                 if not buf:
                     break
+                if shaped:
+                    shaper.consume(ip, len(buf))
                 self.wfile.write(buf)
                 remaining -= len(buf)
                 if resource:
                     kind = "ad" if "/ads/" in resource else "image" if "/images/" in resource else "video"
-                    meter.add(self.client_address[0], resource, kind, len(buf))
+                    meter.add(self.client_address[0], resource, kind, len(buf), pos=end + 1 - remaining, size=size)
 
     # ---- public API
     def all_public(self):
@@ -998,7 +1419,7 @@ class Handler(BaseHTTPRequestHandler):
             {"id": "featured", "title": "Featured Movies",
              "items": [t for t in by_pop if t["type"] == "movie" and "featured" in t["tags"]][:20]},
             {"id": "new", "title": "New Arrivals",
-             "items": sorted([t for t in items if "new" in t["tags"]], key=lambda t: -int(t.get("added") or 0))[:20]},
+             "items": sorted([t for t in items if is_new(t)], key=lambda t: -int(t.get("added") or 0))[:20]},
         ]
         hero = next((t for t in by_pop if "featured" in t["tags"]), by_pop[0] if by_pop else None)
         kicker = "FEATURED"
@@ -1020,14 +1441,34 @@ class Handler(BaseHTTPRequestHandler):
             if mine:
                 rows.insert(0, {"id": "mylist", "title": "My List", "items": mine})
             if picks:
-                rows.insert(0, {"id": "recommended", "title": recs.get("headline") or "Recommended for you",
+                head, _ = mcp_recs.fit_headline(recs.get("headline") or "Recommended for you", recs.get("items", []),
+                                                {t["id"]: t for t in db.data["titles"]})
+                rows.insert(0, {"id": "recommended", "title": head,
                                 "items": picks, "agent": True, "published": recs.get("published", 0)})
                 hero, kicker = picks[0], "PICKED FOR YOU"
+        rows.sort(key=lambda r: r["id"] != "new")          # New Arrivals always first (stable for the rest)
         self.send_json({"hero": hero, "heroKicker": kicker, "rows": [r for r in rows if r["items"]],
                         "limit": (parental or {}).get("maxRating") or "",
                         "ids": [t["id"] for t in items]})   # lets the app drop stale continue-watching entries
 
     # ---- MCP (agentic recommendations)
+    def api_live_chat(self, lid, q):
+        """Kick chat for a live channel; the TV polls this with ?since=<last seq>."""
+        ch = db.live(lid)
+        if not ch:
+            return self.error(404, "not found")
+        if ch.get("source", "kick") != "kick" or not ch.get("slug"):
+            return self.send_json({"status": "none", "note": "This stream has no chat.", "messages": [], "seq": 0})
+        try:
+            since = int((q.get("since") or ["0"])[0])
+        except ValueError:
+            since = 0
+        slug = re.sub(r"^(https?://)?(www\.)?kick\.com/", "", ch["slug"].strip()).strip("/").split("/")[0].lower()
+        out = kick.poll(slug, since)
+        if out["status"] == "ok" and not kick_lookup(ch["slug"]).get("isLive", True):
+            out["note"] = "Channel is offline: no live chat."
+        return self.send_json(out)
+
     def api_mcp(self):
         origin = self.headers.get("Origin", "")
         if origin and urllib.parse.urlparse(origin).hostname not in ("localhost", "127.0.0.1", "::1"):
@@ -1036,6 +1477,15 @@ class Handler(BaseHTTPRequestHandler):
         msg = self.read_json()
         if msg is None:
             return self.send_json({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}}, 400)
+        if db.data["settings"].get("mcpEnabled", True) is False:   # switched off on the admin Agents tab
+            if not isinstance(msg, dict) or msg.get("id") is None:
+                self.send_response(202)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            return self.send_json({"jsonrpc": "2.0", "id": msg.get("id"), "error": {
+                "code": -32001, "message": "NEXUS agent connections are switched off. Turn them on in the CDN admin "
+                                           "(Agents tab)."}})
         resp, sid = recs_mcp.handle(msg, self.headers.get("Mcp-Session-Id", ""))
         if resp is None:                              # notifications / responses only
             self.send_response(202)
@@ -1050,6 +1500,55 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Mcp-Session-Id", sid)
         self.end_headers()
         self.wfile.write(body)
+
+    # ---- Agents tab: switch MCP access, connect Claude Desktop / Claude Code (agent_connect.py)
+    def agent_connect_status(self):
+        port = self.server.server_address[1]
+        return {"enabled": db.data["settings"].get("mcpEnabled", True) is not False,
+                "endpoint": agent_connect.endpoint(port),
+                "desktop": agent_connect.desktop_status(port), "code": agent_connect.code_status(port),
+                "run": agent_run.status(),
+                "local": self.client_address[0] in ("127.0.0.1", "::1")}
+
+    def api_agent_connect(self):
+        body = self.read_json() or {}
+        action = str(body.get("action") or "")
+        port = self.server.server_address[1]
+        if action == "test":
+            return self.send_json(dict(agent_connect.self_test(port), status=self.agent_connect_status()))
+        # everything else changes this Mac's settings or apps: only from the Mac itself, not the network
+        if self.client_address[0] not in ("127.0.0.1", "::1"):
+            m = f"Only from this Mac: open the admin at http://localhost:{port}/admin to change agent connections."
+            return self.send_json({"ok": False, "message": m, "error": m}, 403)
+        try:
+            if action in ("enable", "disable"):
+                with db.lock:
+                    db.data["settings"]["mcpEnabled"] = action == "enable"
+                    db.save()
+                msg = "Agent connections are on." if action == "enable" else \
+                    "Agent connections are off: MCP clients are refused until you turn them on again."
+            elif action == "desktop-add":
+                msg = agent_connect.desktop_connect(port)
+            elif action == "desktop-remove":
+                msg = agent_connect.desktop_disconnect()
+            elif action == "code-add":
+                msg = agent_connect.code_connect(port)
+            elif action == "code-remove":
+                msg = agent_connect.code_disconnect()
+            elif action in ("run-refresh", "run-daily"):    # Claude Code headless, NEXUS tools only (agent_run.py)
+                if db.data["settings"].get("mcpEnabled", True) is False:
+                    raise RuntimeError("Agent connections are off: turn them on first")
+                name = "refresh_recommendations" if action == "run-refresh" else "daily_refresh"
+                text = recs_mcp._prompt(name, {})["messages"][0]["content"]["text"]
+                agent_run.start(name, text, port)
+                msg = "Claude is refreshing the recommendations…" if action == "run-refresh" else \
+                    "Claude is running the daily refresh…"
+            else:
+                return self.error(400, "unknown action")
+        except Exception as e:  # noqa: BLE001
+            return self.send_json({"ok": False, "message": str(e), "status": self.agent_connect_status()})
+        print(f"[agents] {action}: {msg}")
+        return self.send_json({"ok": True, "message": msg, "status": self.agent_connect_status()})
 
     def api_viewer_state(self, q):
         vid = (q.get("viewer") or [""])[0][:64]
@@ -1119,7 +1618,8 @@ class Handler(BaseHTTPRequestHandler):
             log = list(reversed(recs_mcp.log[-60:]))
             clients = list(recs_mcp.clients.values())[-10:]
         self.send_json({"endpoint": self.base + "/mcp", "bridge": os.path.join(ROOT, "mcp_stdio.py"), "viewers": out, "log": log, "clients": clients,
-                        "announcement": viewers.shared("announcement"), "retroPicks": viewers.shared("retroPicks")})   # lets the app drop stale continue-watching entries
+                        "announcement": viewers.shared("announcement"), "retroPicks": viewers.shared("retroPicks"), "trailersPicks": viewers.shared("trailersPicks"),
+                        "nexustvPicks": viewers.shared("nexustvPicks")})   # lets the app drop stale continue-watching entries
 
     def api_catalog(self, q):
         typ = (q.get("type") or ["all"])[0].lower()
@@ -1131,14 +1631,20 @@ class Handler(BaseHTTPRequestHandler):
             items = [t for t in items if t["type"] == typ]
         if genre and genre.lower() != "all":
             items = [t for t in items if genre.lower() in [g.lower() for g in t["genres"]]]
+        try:                                            # Discover's Decade filter: 1990 = 1990-1999
+            decade = int((q.get("decade") or ["0"])[0] or 0)
+        except ValueError:
+            decade = 0
+        if decade:
+            items = [t for t in items if int(t.get("year") or 0) // 10 * 10 == decade]
         if sort == "new":
-            items = sorted(items, key=lambda t: (-("new" in t["tags"]), -int(t.get("added") or 0)))
+            items = sorted(items, key=lambda t: (-is_new(t), -int(t.get("added") or 0)))
         elif sort == "featured":
             items = [t for t in items if "featured" in t["tags"]]
             items.sort(key=lambda t: -float(t.get("popularity") or 0))
         else:
             items.sort(key=lambda t: -float(t.get("popularity") or 0))
-        self.send_json({"type": typ, "filter": sort, "genre": genre, "count": len(items), "items": items})
+        self.send_json({"type": typ, "filter": sort, "genre": genre, "decade": decade, "count": len(items), "items": items})
 
     def api_playback(self, tid, q):
         t = db.title(tid)
@@ -1169,6 +1675,23 @@ class Handler(BaseHTTPRequestHandler):
             if full and os.path.exists(compat.CompatJobs.out_path_for(full)):
                 src = rel_media(compat.CompatJobs.out_path_for(full))
                 compat_used = True
+        # adaptive streaming: the HLS ladder once it exists (H.264 + AAC, so no simulator copy needed)
+        adaptive = None
+        full_orig = local_media(src_orig)
+        if full_orig and (q.get("hls") or ["1"])[0] != "0" and hls.enabled:
+            ladder = hls.ready(full_orig)
+            if ladder:
+                src, compat_used = hls.master_rel(full_orig), False
+                adaptive = {"levels": [{"height": r["height"], "width": r["width"], "bandwidth": r["bandwidth"]}
+                                       for r in ladder["renditions"]]}
+                top = ladder["renditions"][0]
+                adaptive["media"] = {"container": "HLS fMP4", "width": top["width"], "height": top["height"],
+                                     "fps": round(ladder.get("fps") or 0, 2) or None, "video": "H.264",
+                                     "audio": "AAC" if ladder.get("audio") else "none", "channels": 2,
+                                     "avgBitrate": top["average"], "duration": ladder.get("duration")}
+            else:
+                hls.ensure(full_orig, urgent=True)
+                adaptive = {"levels": [], "preparing": hls.status(full_orig)}
         url = abs_url(self.base, src)
         tkey = trickplay.key_for(tid, ep_id if t.get("type") == "series" else "")
         trickplay.ensure(tkey, local_media(src_orig))
@@ -1193,17 +1716,113 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({
             "id": tid, "episodeId": ep_id, "title": label, "url": url,
             "streamFormat": stream_format(url), "duration": duration,
-            "ads": build_ad_schedule(t, duration, self.base),
-            "vmap": f"{self.base}/vmap/{tid}.xml",
+            "ads": build_ad_schedule(t, duration, self.base, self.viewer_q(q)[0]),
+            "vmap": f"{self.base}/vmap/{tid}.xml" + (f"?viewer={urllib.parse.quote(self.viewer_q(q)[0])}" if self.viewer_q(q)[0] else ""),
             "subtitles": subtitle_payload(subs, self.base),
             "compatAudio": compat_used,
             "trick": trick, "next": nxt,
-            "media": media_info(local_media(src)) if local_media(src) else None,
+            "media": (adaptive or {}).get("media") or (media_info(local_media(src)) if local_media(src) else None),
+            "adaptive": adaptive,
         })
 
+    # ---- Radio: "live" relay. The stream starts at the broadcast position (fraction f of the file),
+    # so players never have to seek into a long VBR MP3 (MP3 decoders resync on the next frame).
+    _sizes = {}
+
+    def radio_live_tune(self, ch, meta_only):
+        """A live-stream station: the Roku plays the broadcaster's stream itself (no relay, nothing stored).
+        meta=1 is the receiver's now-playing refresh, so it isn't counted as a play."""
+        now = time.time()
+        title, show = radio_now_playing(ch)
+        prog = radio.live_programme(ch, now, now + 3600, title, show)
+        stream, piece = ch["streamUrl"], False
+        if is_simulator(self.client_address[0]):           # the simulator can't play an endless stream
+            stream, piece = f"{self.base}/api/radio/live/{ch['id']}/piece.mp3", True
+        if not meta_only:
+            with db.lock:
+                key = "radio:" + ch["id"]
+                db.data["stats"]["plays"][key] = db.data["stats"]["plays"].get(key, 0) + 1
+        self.send_json({
+            "channel": dict({k: ch[k] for k in CHANNEL_EXTRAS if k in ch}, id=ch["id"], number=ch.get("number"),
+                            name=ch["name"], color=ch.get("color")),
+            "program": dict(self._prog(prog, now), url=ch["streamUrl"], streamFormat="mp3", item="",
+                            license=prog["license"], fileDuration=0, stream=stream, piece=piece, remaining=0, live=True),
+            "offset": 0, "fromStart": False, "next": None, "ads": [], "now": int(now), "live": True,
+        })
+
+    def radio_live_piece(self, sid):
+        ch = radio.channel(sid)
+        if not fast.is_live(ch):
+            return self.error(404, "not a live station")
+        data = live_relay.piece(sid, ch["streamUrl"], self.client_address[0])
+        if not data:
+            return self.error(502, live_relay.error(sid) or "the station sent nothing")
+        self.send_response(200)
+        self.cors()
+        self.send_header("Content-Type", "audio/mpeg")
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def radio_stream(self, url, frac):
+        if not radio.allowed(url):
+            return self.error(404, "unknown programme")
+        hdrs = {"User-Agent": music_mod.UA, "Accept": "*/*"}
+        try:
+            size = self._sizes.get(url)
+            if not size:
+                with https_get(url, timeout=30, headers=dict(hdrs, Range="bytes=0-0")) as r0:
+                    size = int((r0.headers.get("Content-Range") or "/0").rsplit("/", 1)[-1] or 0)
+                self._sizes[url] = size
+            base = int(size * min(0.98, max(0.0, frac))) if size else 0
+            total = size - base
+            a, b, partial = 0, total - 1, False
+            m = re.match(r"bytes=(\d*)-(\d*)", self.headers.get("Range") or "")
+            if m and total > 0:
+                partial = True
+                if m.group(1):
+                    a = int(m.group(1))
+                    if m.group(2):
+                        b = min(total - 1, int(m.group(2)))
+                elif m.group(2):
+                    a = max(0, total - int(m.group(2)))
+                if a >= total:
+                    self.send_response(416)
+                    self.send_header("Content-Range", f"bytes */{total}")
+                    self.end_headers()
+                    return
+            r = https_get(url, timeout=30, headers=dict(hdrs, Range=f"bytes={base + a}-{base + b}"))
+        except urllib.error.HTTPError as e:
+            return self.error(e.code, "upstream error")
+        except Exception as e:  # noqa: BLE001
+            return self.error(502, f"upstream failed: {e}")
+        with r:
+            self.send_response(206 if partial else 200)
+            self.cors()
+            self.send_header("Content-Type", "audio/mpeg")
+            self.send_header("Content-Length", str(b - a + 1))
+            self.send_header("Accept-Ranges", "bytes")
+            if partial:
+                self.send_header("Content-Range", f"bytes {a}-{b}/{total}")
+            self.end_headers()
+            if self.command == "HEAD":
+                return
+            res = "radio:" + urllib.parse.unquote(url.rsplit("/", 1)[-1])
+            try:
+                while True:
+                    buf = r.read(CHUNK)
+                    if not buf:
+                        break
+                    self.wfile.write(buf)
+                    meter.add(self.client_address[0], res, "audio", len(buf))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+
     # ---- Music: range-forwarding audio relay (only for tracks of the listed shows)
-    def music_stream(self, url):
-        if not music.allowed(url):
+    def music_stream(self, url, source=None):
+        if not (source.allowed(url) if source else music.allowed(url)):
             return self.error(404, "unknown track")
         hdrs = {"User-Agent": music_mod.UA, "Accept": "*/*"}
         if self.headers.get("Range"):
@@ -1243,6 +1862,8 @@ class Handler(BaseHTTPRequestHandler):
         if not p:
             return None
         out = {k: p[k] for k in ("title", "show", "start", "end", "duration")}
+        if p.get("date"):
+            out["date"] = p["date"]
         if now:
             out["progress"] = round(max(0.0, min(1.0, (now - p["start"]) / max(1, p["end"] - p["start"]))), 3)
         return out
@@ -1264,6 +1885,144 @@ class Handler(BaseHTTPRequestHandler):
         print(f"[youtube] launch {vid} on {ip}: {'ok' if res['ok'] else res.get('error')}")
         return self.send_json(dict(res, roku=ip, videoId=vid), 200 if res["ok"] else 502)
 
+    def api_handoff(self):
+        """Open a title that isn't in the catalogue in another Roku channel (see handoff.py)."""
+        # BrightScript lower-cases unquoted object keys (contentId -> contentid): read keys case-blind
+        body = {str(k).lower(): v for k, v in (self.read_json() or {}).items()}
+        body["contentId"] = body.get("contentid")
+        ip = self.client_address[0]
+        try:                                            # the Roku reports its own LAN address
+            cand = ipaddress.ip_address(str(body.get("ip") or ""))
+            if cand.version == 4 and cand.is_private:
+                ip = str(cand)
+        except ValueError:
+            pass
+        action = body.get("action") if body.get("action") in ("open", "install", "search") else "open"
+        res = handoff.handoff(ip, action, str(body.get("service") or ""), str(body.get("contentId") or ""),
+                              str(body.get("title") or ""), body.get("year") or 0, str(body.get("kind") or "Film"))
+        print(f"[handoff] {action} {body.get('service') or 'search'} '{body.get('title')}' "
+              f"id={body.get('contentId') or '-'} on {ip}: {res.get('method') or res.get('error')} {res.get('ecp', '')}")
+        return self.send_json(dict(res, roku=ip))
+
+    def api_trailer_event(self, opening):
+        """Trailer+: OK on a current trailer (opening=True) counts its genres for For You and opens it in the
+        YouTube app on the Roku; a classic trailer watched at least half way posts /api/trailers/watched."""
+        body = {str(k).lower(): v for k, v in (self.read_json() or {}).items()}
+        viewer = str(body.get("viewer") or "")[:64]
+        sched = str(body.get("schedid") or body.get("channel") or "")
+        try:
+            start = int(float(body.get("start") or 0))
+        except (TypeError, ValueError):
+            start = 0
+        key, item = str(body.get("key") or ""), str(body.get("item") or "")
+        install = opening and body.get("action") == "install"
+        if key:                                         # rows screen: a card, not a guide slot
+            it = trl.kc_item(key)
+            prog = trl._program(it) if it else None
+            if prog and not install:
+                trl.record_genres(viewer, prog.get("genres"))
+        elif item and sched:                            # a classic picked on the rows screen
+            prog = trl.classic_program(sched, item)
+            if prog:
+                trl.record_genres(viewer, prog.get("genres") or (trl.channel(sched) or {}).get("genres") or [])
+        else:
+            prog = trl.find_program(sched, start) if sched and start else None
+            if prog:
+                trl.record_watch(viewer, sched, start)
+        if not prog:
+            return self.error(404, "that trailer is no longer listed")
+        if not opening:
+            return self.send_json({"ok": True})
+        if not prog.get("youtube"):
+            return self.error(400, "not a YouTube trailer")
+        ip = self.client_address[0]
+        try:                                            # the Roku reports its own LAN address
+            cand = ipaddress.ip_address(str(body.get("ip") or ""))
+            if cand.version == 4 and cand.is_private:
+                ip = str(cand)
+        except ValueError:
+            pass
+        # the same steps as the Discover hand-off (handoff.py): simulator? installed? then ECP launch / install
+        info = {"title": prog["title"], "videoId": prog["youtube"], "duration": prog.get("duration"),
+                "channelName": "YouTube", "roku": ip}
+        if handoff.simulator(ip):
+            res = {"ok": False, "simulator": True, "error": "The simulator can't open YouTube (a Roku can)"}
+        elif install:
+            try:
+                handoff._ecp(ip, "/install/" + youtube.YOUTUBE_APP_ID, "POST")
+                res = {"ok": True, "method": "install", "message": "Opening YouTube in the Channel Store"}
+            except Exception as e:  # noqa: BLE001
+                res = {"ok": False, "error": f"Couldn't open the Channel Store: {e}"}
+        else:
+            res = youtube.launch(ip, prog["youtube"])
+            if res["ok"]:
+                res.update(method="deeplink", message="Opening in YouTube")
+            elif "isn't installed" in str(res.get("error")):
+                res["notInstalled"] = True
+        print(f"[trailers] {'install' if install else 'open'} '{prog['title']}' ({prog['youtube']}) on {ip}: "
+              f"{res.get('method') or res.get('error')}")
+        if res["ok"] and not install:
+            with db.lock:
+                key = "trailers:" + str(body.get("channel") or sched or "rows")
+                db.data["stats"]["plays"][key] = db.data["stats"]["plays"].get(key, 0) + 1
+        return self.send_json(dict(res, **info))
+
+    def api_trailer_rows(self, q):
+        viewer = self.viewer_q(q)[0]
+        want = list((db.data.get("trailerWant") or {}).get(viewer) or [])
+        r = trl.rows(viewer, want)
+        wanted = set(want)
+        for row in r["rows"]:
+            for c in row["items"]:
+                c["want"] = c["key"] in wanted
+                c["thumb"] = self.base + c["thumb"]
+        if r["hero"]:
+            r["hero"]["thumb"] = self.base + r["hero"]["thumb"]
+        self.send_json(r)
+
+    def api_trailer_thumb(self, key):
+        """Trailer thumbnails, mirrored once to data/trailer_thumbs (KinoCheck asks sites to host them)."""
+        full = os.path.join(TRAILER_THUMBS, key + ".jpg")
+        if not os.path.isfile(full):
+            url = trl.thumb_url(key)
+            if not url:
+                return self.error(404, "unknown trailer")
+            try:
+                with https_get(url, timeout=12, headers={"Accept": "image/*"}) as r:
+                    data = r.read(4_000_000)
+            except Exception as e:  # noqa: BLE001
+                return self.error(502, f"thumbnail fetch failed: {e}")
+            os.makedirs(TRAILER_THUMBS, exist_ok=True)
+            tmp = full + ".part"
+            with open(tmp, "wb") as f:
+                f.write(data)
+            if len(data) > 60_000 and shutil.which("sips"):   # cards are 400 px wide: keep the Roku's downloads small
+                subprocess.run(["sips", "-Z", "480", "-s", "format", "jpeg", "-s", "formatOptions", "80", tmp],
+                               capture_output=True, timeout=20)
+            os.replace(tmp, full)
+        return self.serve_file(full, cache=True)
+
+    def api_trailer_want(self):
+        """Toggle Want to see on a current trailer; marking one counts its genres twice for For You."""
+        body = {str(k).lower(): v for k, v in (self.read_json() or {}).items()}
+        viewer, key = str(body.get("viewer") or "")[:64], str(body.get("key") or "")
+        it = trl.kc_item(key)
+        if not viewer or not it:
+            return self.error(404, "unknown trailer")
+        key = it.get("kc") or it["youtube"]
+        on = body.get("want", body.get("on")) in (True, 1, "1", "true")
+        with db.lock:
+            lst = db.data.setdefault("trailerWant", {}).setdefault(viewer, [])
+            if on and key not in lst:
+                lst.insert(0, key)
+            elif not on and key in lst:
+                lst.remove(key)
+            del lst[60:]
+            db.save()
+        if on:
+            trl.record_genres(viewer, it.get("genres"), 2)
+        return self.send_json({"ok": True, "key": key, "want": on})
+
     def api_fast_channels(self):
         now = time.time()
         out = []
@@ -1282,51 +2041,90 @@ class Handler(BaseHTTPRequestHandler):
         return {"title": p["title"], "start": p["start"], "end": p["end"], "reason": p["reason"],
                 "at": time.strftime("%H:%M", time.localtime(p["start"]))}
 
-    def api_fast_epg(self, q):
+    def api_fast_epg(self, q, eng=None):
+        eng = eng or tv
         now = time.time()
         start = int(float((q.get("start") or [now])[0]))
-        start -= start % 1800                                    # align to the half hour
+        align = max(60, min(3600, int(float((q.get("align") or ["1800"])[0] or 1800))))
+        start -= start % align                                   # the half hour (Trailer+: the five minutes)
         hours = min(12.0, float((q.get("hours") or ["3"])[0]))
         end = start + int(hours * 3600)
         chans = []
-        for c in tv.channels():
+        viewer = self.viewer_q(q)[0]
+        for c in eng.channels():
             progs = []
-            for p in tv.programmes_between(c["id"], start, end):
+            cid = trl.for_viewer(viewer) if eng is trl and c.get("foryou") else c["id"]
+            for p in eng.programmes_between(cid, start, end):
                 d = self._prog(p)
-                pk = retro_pick(c["id"], p)
+                pk = retro_pick(c["id"], p, eng) if eng in (tv, nexustv, trl) else None
                 if pk:
                     d["pick"] = pk["reason"]
+                if p.get("youtube"):
+                    d["youtube"] = True
                 progs.append(d)
-            chans.append({"id": c["id"], "number": c.get("number"), "name": c["name"], "color": c.get("color"),
-                          "programs": progs, "status": tv.status(c["id"])})
+            extra = {}
+            if eng is trl:
+                extra = {"youtube": c.get("source") == "kinocheck", "schedId": cid}
+                if c.get("foryou"):
+                    g = trl.top_genres(viewer)
+                    extra["tagline"] = ("Because you watch " + " & ".join(g[:2])) if g else "Most-viewed new trailers"
+            chans.append(dict({k: c[k] for k in CHANNEL_EXTRAS if k in c}, **extra,
+                              id=c["id"], number=c.get("number"), name=c["name"], color=c.get("color"),
+                              programs=progs, status=eng.status(cid)))
         self.send_json({"now": int(now), "start": start, "end": end, "channels": chans})
 
-    def api_fast_tune(self, cid, q):
-        ch = tv.channel(cid)
+    def api_fast_tune(self, cid, q, eng=None):
+        eng = eng or tv
+        ch = eng.channel(cid)
         if not ch:
             return self.error(404, "no such channel")
+        if eng is radio and fast.is_live(ch):
+            return self.radio_live_tune(ch, (q.get("meta") or [""])[0] == "1")
+        if eng is trl and ch.get("source") == "kinocheck":
+            return self.error(409, "This channel's trailers open in the YouTube app.")
         now = time.time()
-        cur, nxt = tv.now_next(cid, now)
+        cur, nxt = eng.now_next(cid, now)
+        pick = (q.get("item") or [""])[0] if eng is trl else ""
+        if pick:                                        # rows screen: this trailer from the start, then the channel
+            p = trl.classic_program(cid, pick)
+            if not p:
+                return self.error(404, "that trailer is no longer listed")
+            nxt = cur
+            cur = dict(p, start=int(now), end=int(now + p["duration"]))
         if not cur:
-            st = tv.status(cid)
+            st = eng.status(cid)
             msg = "This channel's line-up is still being built — try again in a minute." if st["building"] or not st["programs"] \
                 else "Nothing scheduled right now."
             return self.error(503, msg)
         s = db.data["settings"]
         brk = (q.get("break") or ["0"])[0] == "1"
         ads = []
-        if s.get("adsEnabled", True):
+        # Retro TV: every programme may carry ads. Nexus TV: only programmes whose licence allows commercial
+        # use (most of its shows are CC NonCommercial and stay ad-free). Radio never carries ads.
+        ad_ok = eng is tv or (eng in (nexustv, trl) and ads_allowed(cur.get("license")))
+        if ad_ok and s.get("adsEnabled", True):
+            ctx = ad_context(None, self.viewer_q(q)[0])
+            # Trailer+: a trailer lasts two minutes, so one short ad at most (TRAILER_AD_MAX seconds)
+            short = eng is trl
+            n_mid, n_pre = (1, 1) if short else (int(s.get("podSize", 1)), int(s.get("prerollPodSize", 1)))
+            cap = TRAILER_AD_MAX if short else None
             if brk and s.get("midrollEnabled", True):
-                ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("podSize", 1)))]
+                ads = [ad_payload(a, self.base) for a in pick_ads(n_mid, ctx=ctx, max_len=cap)]
             elif not brk and s.get("prerollEnabled", True):
-                ads = [ad_payload(a, self.base) for a in pick_ads(int(s.get("prerollPodSize", 1)))]
+                ads = [ad_payload(a, self.base) for a in pick_ads(n_pre, ctx=ctx, max_len=cap)]
         with db.lock:
-            key = "fast:" + cid
+            key = eng.key + ":" + cid
             db.data["stats"]["plays"][key] = db.data["stats"]["plays"].get(key, 0) + 1
         self.send_json({
-            "channel": {"id": cid, "number": ch.get("number"), "name": ch["name"], "color": ch.get("color")},
-            "program": dict(self._prog(cur, now), url=cur["url"], streamFormat="mp4", item=cur["item"], license=cur["license"]),
-            "offset": round(now - cur["start"], 1), "next": self._prog(nxt), "ads": ads, "now": int(now),
+            "channel": dict({k: ch[k] for k in CHANNEL_EXTRAS if k in ch},
+                            id=cid, number=ch.get("number"), name=ch["name"], color=ch.get("color")),
+            "program": dict(self._prog(cur, now), url=cur["url"], streamFormat=cur.get("format") if eng is radio else "mp4",
+                            item=cur["item"], license=cur["license"],
+                            fileDuration=cur.get("fileDuration", cur["duration"]),
+                            stream=(f"{self.base}/api/radio/stream/live.mp3?f={(now - cur['start']) / max(1.0, cur['duration']):.4f}&u="
+                                    + urllib.parse.quote(cur["url"], safe="")) if eng is radio else None,
+                            remaining=round(cur["end"] - now, 1)),
+            "offset": round(cur.get("seek", 0) + max(0, now - cur["start"]), 1), "fromStart": bool(pick), "next": self._prog(nxt), "ads": ads, "now": int(now),
         })
 
     def api_subtitles(self, rel):
@@ -1346,38 +2144,98 @@ class Handler(BaseHTTPRequestHandler):
         cues = parse_subtitles(decode_subtitle_bytes(raw))
         self.send_json({"count": len(cues), "cues": cues})
 
-    def api_track(self):
-        body = self.read_json() or {}
-        ev, aid = body.get("event"), body.get("adId")
-        if ev in ("impression", "complete") and aid:
-            key = "impressions" if ev == "impression" else "completes"
-            with db.lock:
-                db.data["stats"][key][aid] = db.data["stats"][key].get(aid, 0) + 1
+    def api_track(self, q=None):
+        """Ad events from the app (POST JSON) or a VAST player (GET ?event=&adId=).
+        impression, firstQuartile, midpoint, thirdQuartile, complete, skip (with `at` seconds).
+        For skippable ads, `engagement` keeps [sum, count] of how much of the skippable part was watched
+        (skip right at the skip point = 0, watched to the end = 1): the signal phase 2 learns from."""
+        body = (self.read_json() if self.command == "POST" else None) or {}
+        if q:
+            body = CIDict(dict({k: v[0] for k, v in q.items() if v}, **body))
+        ev, aid = body.get("event"), str(body.get("adId") or "")
+        a = db.ad(aid) if aid else None
+        if not a or ev not in ("impression", "firstQuartile", "midpoint", "thirdQuartile", "complete", "skip"):
+            return self.send_json({"ok": True})
+        st = db.data["stats"]
+        viewer = str(body.get("viewer") or "")[:64]
+        skip_after = int(a.get("skipAfter") or 0)
+        dur = float(a.get("duration") or 10)
+        with db.lock:
+            def bump(key, n=1):
+                st.setdefault(key, {})[aid] = st.setdefault(key, {}).get(aid, 0) + n
             if ev == "impression":
-                meter.impression()
+                bump("impressions")
+                adrank.count_daily(st, viewer, aid)
+                if skip_after:
+                    bump("skippable")
+            elif ev == "complete":
+                bump("completes")
+            elif ev == "skip":
+                bump("skips")
+            else:
+                q3 = st.setdefault("quartiles", {}).setdefault(aid, [0, 0, 0])
+                q3[["firstQuartile", "midpoint", "thirdQuartile"].index(ev)] += 1
+            if skip_after and ev in ("skip", "complete") and dur > skip_after:
+                if ev == "skip":
+                    at = float(body.get("at") or skip_after)
+                    frac = max(0.0, min(1.0, (at - skip_after) / (dur - skip_after)))
+                    bump("skipAtSum", round(at, 1))
+                else:
+                    frac = 1.0
+                e = st.setdefault("engagement", {}).setdefault(aid, [0.0, 0])
+                e[0] = round(e[0] + frac, 3)
+                e[1] += 1
+        if ev == "impression":
+            meter.impression()
+        if ev in ("impression", "complete", "skip"):
+            at = f" at {float(body.get('at') or 0):.1f}s" if ev == "skip" else ""
+            print(f"[ads] {ev} {aid}{at} · {viewer or '-'}", flush=True)
         self.send_json({"ok": True})
 
+    def api_ad_explain(self, q):
+        """Admin "Why this ad?": every ad's filters and score for a title + viewer, as the smart picker sees it."""
+        t = db.title((q.get("title") or [""])[0])
+        viewer = (q.get("viewer") or [""])[0][:64]
+        ctx = ad_context(t, viewer)
+        with db.lock:
+            rows = adrank.explain(ad_pool(), ctx, db.data["stats"])
+        vs = [{"id": vid, "name": (v or {}).get("name") or vid,
+               "maxRating": ((v or {}).get("parental") or {}).get("maxRating") or ""}
+              for vid, v in (viewers.all() or {}).items()] if viewers else []
+        self.send_json({"context": ctx, "rotation": db.data["settings"].get("rotation", "round-robin"),
+                        "ads": rows, "viewers": vs, "tones": sorted(adrank.TONES), "categories": adrank.CATEGORIES,
+                        "ratings": adrank.RATINGS})
+
     # ---- VAST / VMAP (interoperability, e.g. for Roku RAF on real devices)
-    def vast(self, aid):
+    def vast(self, aid, viewer=""):
         a = db.ad(aid)
         if not a:
             return self.send_text('<?xml version="1.0" encoding="UTF-8"?><VAST version="3.0"/>', "application/xml")
         p = ad_payload(a, self.base)
-        d = int(p["duration"])
-        dur = f"{d // 3600:02d}:{(d % 3600) // 60:02d}:{d % 60:02d}"
+
+        def hms(sec):
+            sec = int(sec)
+            return f"{sec // 3600:02d}:{(sec % 3600) // 60:02d}:{sec % 60:02d}"
+        v = f"&viewer={urllib.parse.quote(viewer)}" if viewer else ""
+        trk = f"{self.base}/api/track?adId={urllib.parse.quote(a['id'])}{v}&event="
+        skip = f' skipoffset="{hms(p["skipAfter"])}"' if p["skipAfter"] else ""
+        events = "".join(f'<Tracking event="{e}"><![CDATA[{trk}{e}]]></Tracking>'
+                         for e in ("firstQuartile", "midpoint", "thirdQuartile", "complete", "skip"))
         x = f"""<?xml version="1.0" encoding="UTF-8"?>
 <VAST version="3.0"><Ad id="{xml_escape(a['id'])}"><InLine>
 <AdSystem>NEXUS CDN</AdSystem><AdTitle>{xml_escape(a.get('name', ''))}</AdTitle>
-<Impression><![CDATA[{self.base}/api/track?event=impression&adId={a['id']}]]></Impression>
-<Creatives><Creative><Linear><Duration>{dur}</Duration>
+<Impression><![CDATA[{trk}impression]]></Impression>
+<Creatives><Creative><Linear{skip}><Duration>{hms(p["duration"])}</Duration>
+<TrackingEvents>{events}</TrackingEvents>
 <MediaFiles><MediaFile delivery="progressive" type="video/mp4" width="1920" height="1080"><![CDATA[{p['url']}]]></MediaFile></MediaFiles>
 </Linear></Creative></Creatives></InLine></Ad></VAST>"""
         self.send_text(x, "application/xml")
 
-    def vmap(self, tid):
+    def vmap(self, tid, viewer=""):
         t = db.title(tid)
         dur = int((t or {}).get("runtime", 0)) * 60
-        s = build_ad_schedule(t, dur, self.base) if t else {"preroll": [], "midrolls": []}
+        s = build_ad_schedule(t, dur, self.base, viewer) if t else {"preroll": [], "midrolls": []}
+        vq = f"?viewer={urllib.parse.quote(viewer)}" if viewer else ""
         breaks = []
         if s["preroll"]:
             breaks.append(("start", "preroll", s["preroll"][0]["id"]))
@@ -1386,7 +2244,7 @@ class Handler(BaseHTTPRequestHandler):
             breaks.append((f"{o // 3600:02d}:{(o % 3600) // 60:02d}:{o % 60:02d}.000", f"midroll-{i + 1}", m["ads"][0]["id"]))
         body = "".join(
             f'<vmap:AdBreak timeOffset="{off}" breakType="linear" breakId="{bid}"><vmap:AdSource allowMultipleAds="true" followRedirects="true">'
-            f'<vmap:AdTagURI templateType="vast3"><![CDATA[{self.base}/vast/{aid}.xml]]></vmap:AdTagURI></vmap:AdSource></vmap:AdBreak>'
+            f'<vmap:AdTagURI templateType="vast3"><![CDATA[{self.base}/vast/{aid}.xml{vq}]]></vmap:AdTagURI></vmap:AdSource></vmap:AdBreak>'
             for off, bid, aid in breaks)
         self.send_text(f'<?xml version="1.0" encoding="UTF-8"?><vmap:VMAP xmlns:vmap="http://www.iab.net/videosuite/vmap" version="1.0">{body}</vmap:VMAP>',
                        "application/xml")
@@ -1488,6 +2346,8 @@ class Handler(BaseHTTPRequestHandler):
                 f.write(buf)
                 left -= len(buf)
         os.replace(tmp, dest)
+        if kind == "video":
+            hls.ensure(dest)                   # adaptive ladder (1080p/720p/480p/360p) in the background
         if kind in ("video", "ad") and name.lower().endswith((".mkv", ".webm")):
             return self.send_json(dict({"ok": True, "path": f"media/{UPLOAD_DIRS[kind]}/{name}", "size": n},
                                        **self.inspect_matroska(dest), compat=compat_check(dest)))
@@ -1505,7 +2365,33 @@ class Handler(BaseHTTPRequestHandler):
             with open(dest, "w", encoding="utf-8") as f:
                 f.write(text)
             return self.send_json({"ok": True, "path": f"media/subtitles/{name}", "size": n, "cues": len(cues)})
+        if kind == "image":
+            # Roku only draws baseline JPEG / PNG / GIF / BMP: convert anything else (progressive JPEG,
+            # WebP, JPEG XL, HEIC, AVIF, ...) and report it, so the artwork never shows up blank on the TV
+            fix = roku_images.make_roku_safe(dest)
+            name = os.path.basename(fix["path"])
+            out = {"ok": True, "path": f"media/images/{name}", "size": os.path.getsize(fix["path"]), "format": fix.get("to") or fix["from"]}
+            if fix.get("changed"):
+                out["converted"] = fix["note"]
+                out["warnings"] = [fix["note"]]
+            elif fix.get("warning"):
+                out["warnings"] = [fix["warning"]]
+            return self.send_json(out)
         self.send_json({"ok": True, "path": f"media/{UPLOAD_DIRS[kind]}/{name}", "size": n})
+
+    def hls_titles(self):
+        out = []
+        for t in db.data["titles"]:
+            srcs = [("", t.get("video", ""))] + [(f"S{e.get('season', 1)}E{e.get('episode', 1)}", e.get("video", ""))
+                                                for e in t.get("episodes", [])]
+            for label, v in srcs:
+                full = local_media(v)
+                if full:
+                    st = hls.status(full)
+                    out.append({"id": t["id"], "title": (t.get("title", "") + " " + label).strip(), "video": v,
+                                "state": st["state"], "progress": round(st.get("progress", 0), 3),
+                                "levels": [f"{r['height']}p" for r in st.get("renditions", [])], "error": st.get("error")})
+        return out
 
     def inspect_matroska(self, full):
         """Probe an MKV and pull out any embedded text subtitles as .srt files."""
@@ -1585,15 +2471,68 @@ class Handler(BaseHTTPRequestHandler):
                 db.data["youtube"] = items
                 db.save()
             return self.send_json({"ok": True, "items": items})
-        if path == "/api/admin/fast" and method == "PUT":
+        if path in ("/api/admin/fast", "/api/admin/nexustv", "/api/admin/radio", "/api/admin/trailers") and method == "PUT":
             body = self.read_json()
             if not isinstance(body, dict) or not isinstance(body.get("channels"), list):
                 return self.error(400, "expected {channels: [...]}")
+            key = path.rsplit("/", 1)[1]
+            eng = {"fast": tv, "nexustv": nexustv, "radio": radio, "trailers": trl}[key]
             with db.lock:
-                db.data["fast"]["channels"] = body["channels"]
+                db.data[key]["channels"] = [dict(c) for c in body["channels"]]
+                if key == "radio":
+                    renumber_radio()
                 db.save()
-            tv.warm()       # rebuild pools whose query changed
+            eng.warm()      # rebuild pools whose query changed
             return self.send_json({"ok": True})
+        if path == "/api/admin/radio/live" and method == "PUT":
+            body = self.read_json()
+            if not isinstance(body, dict) or not isinstance(body.get("stations"), list):
+                return self.error(400, "expected {stations: [...]}")
+            out = []
+            for i, c in enumerate(body["stations"]):
+                sid = re.sub(r"[^a-z0-9-]", "", str(c.get("id") or c.get("name") or "").lower())[:40] or f"live{i + 1}"
+                url = str(c.get("streamUrl") or "").strip()
+                if url and not re.match(r"^https?://", url):
+                    return self.error(400, f"{sid}: the stream URL must start with http:// or https://")
+                out.append({"id": sid, "number": i + 1, "name": str(c.get("name") or sid)[:40],
+                            "band": "AM" if str(c.get("band")).upper() == "AM" else "FM", "freq": str(c.get("freq") or "")[:6],
+                            "kind": str(c.get("kind") or "music")[:12], "tagline": str(c.get("tagline") or "")[:80],
+                            "streamUrl": url, "nowPlayingUrl": str(c.get("nowPlayingUrl") or "").strip(),
+                            "enabled": c.get("enabled", True) is not False, "personalUse": True})
+            with db.lock:
+                db.data["radioLive"] = {"stations": out}
+                renumber_radio()
+                db.save()
+            return self.send_json({"ok": True, "stations": out})
+        if path == "/api/admin/shaper" and method == "PUT":
+            body = self.read_json()
+            if not isinstance(body, dict):
+                return self.error(400, "bad json")
+            cfg = shaper.update(body)
+            print(f"[network lab] {'on' if cfg['enabled'] else 'off'} · {cfg['kbps']} kb/s · +{cfg['latencyMs']} ms · {cfg['target']}")
+            return self.send_json(cfg)
+        if path == "/api/admin/shaper/ramp" and method == "POST":
+            body = self.read_json() or {}
+            if body.get("stop"):
+                return self.send_json(shaper.stop_ramp())
+            if "target" in body:
+                shaper.update({"target": body["target"]})
+            cfg = shaper.start_ramp(body.get("fromKbps") or shaper.kbps, body.get("toKbps") or 500,
+                                    body.get("stepPct") or 15, body.get("stepSec") or 30, body.get("upAgain", True))
+            print(f"[network lab] staircase {cfg['ramp']['from']} -> {cfg['ramp']['to']} kb/s, "
+                  f"-{cfg['ramp']['stepPct']}% every {cfg['ramp']['stepSec']} s")
+            return self.send_json(cfg)
+        if path == "/api/admin/kick" and method == "PUT":
+            if self.client_address[0] not in ("127.0.0.1", "::1"):     # the client secret is entered on this Mac only
+                return self.send_json({"ok": False, "error": "Open the admin at http://localhost to change Kick app credentials."}, 403)
+            body = self.read_json()
+            if not isinstance(body, dict):
+                return self.error(400, "bad json")
+            try:
+                kick.update_cfg(body)
+            except (TypeError, ValueError):
+                return self.error(400, "bad webhook port")
+            return self.send_json(dict(kick.status(), ok=True))
         if path == "/api/admin/settings" and method == "PUT":
             body = self.read_json()
             if not isinstance(body, dict):
@@ -1602,15 +2541,23 @@ class Handler(BaseHTTPRequestHandler):
                 db.data["settings"].update(body)
                 db.save()
             compat.PREFERRED_LANGUAGE = db.data["settings"].get("audioLanguage", "eng")
+            hls.enabled = db.data["settings"].get("adaptiveStreaming", True) is not False
             return self.send_json(db.data["settings"])
+        if path == "/api/admin/imdb" and method == "POST":
+            body = self.read_json() or {}
+            return self.send_json(imdb_ratings.start(db, https_get, body.get("only") or None))
         if path == "/api/admin/stats/reset" and method == "POST":
             with db.lock:
-                db.data["stats"] = {"impressions": {}, "completes": {}, "plays": {}}
+                db.data["stats"] = {"impressions": {}, "completes": {}, "plays": {}, "daily": db.data["stats"].get("daily", {})}
                 db.save()
             return self.send_json({"ok": True})
         if not m:
             return self.error(404, "no route")
         coll, oid = coll_map[m.group(1)], m.group(2)
+        if coll == "titles":
+            # new or edited titles can bring new directors / actors: queue their filmographies
+            threading.Timer(1.0, warm_people).start()
+            threading.Timer(1.5, warm_hls).start()
         items = db.data[coll]
         with db.lock:
             if method == "DELETE" and oid:
@@ -1620,6 +2567,8 @@ class Handler(BaseHTTPRequestHandler):
             body = self.read_json()
             if not isinstance(body, dict):
                 return self.error(400, "bad json")
+            if coll == "ads":
+                body.update(adrank.clean(body))     # targeting + skip fields in their proper types
             if method == "POST" and not oid:  # create
                 body["id"] = slugify(body.get("id") or body.get("title") or body.get("name"))
                 while any(i.get("id") == body["id"] for i in items):
@@ -1641,6 +2590,25 @@ class Handler(BaseHTTPRequestHandler):
         return self.error(405, "method not allowed")
 
 
+def warm_people():
+    """Queue filmographies for every catalogue director and actor (the worker skips fresh ones)."""
+    directors.warm([d["name"] for d in directors.catalog_directors(db.data["titles"])], https_get)
+    actors = directors.catalog_actors(db.data["titles"])
+    directors.set_hints(actors)
+    directors.warm([a["name"] for a in actors], https_get, directors.ACTOR)
+
+
+def catalog_videos():
+    vids = [local_media(t.get("video", "")) for t in db.data["titles"] if t.get("type") != "series"]
+    vids += [local_media(e.get("video", "")) for t in db.data["titles"] for e in t.get("episodes", [])]
+    return [v for v in dict.fromkeys(vids) if v]
+
+
+def warm_hls():
+    """Queue an adaptive ladder for every catalogue video that doesn't have one yet (shortest first)."""
+    hls.warm(sorted(catalog_videos(), key=lambda p: os.path.getsize(p)))
+
+
 def main():
     global db
     ap = argparse.ArgumentParser(description="NEXUS local CDN")
@@ -1657,16 +2625,36 @@ def main():
     viewers = mcp_recs.Viewers(os.path.join(DATA_DIR, "viewers.json"))
     recs_mcp = mcp_recs.RecsMCP(lambda: db.data["titles"], viewers, retro_guide)
     threading.Thread(target=music.build, daemon=True).start()
-    tv = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "fast_cache.json"))
-    tv.warm()
+    tv = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "fast_cache.json"))   # Retro TV: replaced by Trailer+ in the app
+    global trl
+    trl = trailers_mod.TrailerEngine(db, https_get, os.path.join(DATA_DIR, "trailers_cache.json"))
+    trl.warm()
+    global nexustv
+    nexustv = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "nexustv_cache.json"), key="nexustv",
+                              defaults=fast.NEXUS_CHANNELS)
+    nexustv.warm()
+    global radio
+    radio = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "radio_cache.json"), key="radio", defaults=fast.RADIO_CHANNELS,
+                            live_key="radioLive")
+    radio.channels()                                    # creates the radio config on a first run
+    with db.lock:
+        if renumber_radio():
+            db.save()
+    radio.warm()
+    threading.Thread(target=roku_images.sweep, args=(os.path.join(MEDIA_DIR, "images"),), name="image-sweep", daemon=True).start()
     directors.set_contact(db.data["settings"].get("wikimediaContact", ""))
-    directors.warm([d["name"] for d in directors.catalog_directors(db.data["titles"])], https_get)
+    warm_people()
     for ad in db.data["ads"]:
         ensure_sprites(ad)
     compat.PREFERRED_LANGUAGE = db.data["settings"].get("audioLanguage", "eng")
     trickplay.warm([(trickplay.key_for(t["id"]), local_media(t.get("video", ""))) for t in db.data["titles"] if t.get("type") != "series"]
                    + [(trickplay.key_for(t["id"], e["id"]), local_media(e.get("video", "")))
                       for t in db.data["titles"] for e in t.get("episodes", [])])
+    hls.enabled = db.data["settings"].get("adaptiveStreaming", True) is not False
+    warm_hls()
+    global kick
+    kick = kickchat.KickChat(db)
+    kick.start_listener()
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True
     try:
@@ -1681,6 +2669,7 @@ def main():
       Admin UI : http://localhost:{args.port}/admin
       App API  : http://{lan}:{args.port}/api/home   (use this LAN address for a real Roku)
       MCP      : http://localhost:{args.port}/mcp     (recommendation agent: claude mcp add --transport http nexus <this URL>)
+      Kick chat: webhook listener on port {kick.port()} ({'ready' if kick.configured() else 'set up in Admin > Live'}){' - ' + kick.listen_error if kick.listen_error else ''}
       Titles: {len(db.data['titles'])}  Ads: {len(db.data['ads'])}  Live channels: {len(db.data['live'])}
   Ctrl+C to stop.
 """)

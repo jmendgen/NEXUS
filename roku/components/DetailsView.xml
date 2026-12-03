@@ -12,12 +12,12 @@
   <script type="text/brightscript" uri="DetailsView.brs"/>
   <children>
     <Rectangle width="1280" height="720" color="0x1E1B17FF"/>
-    <Poster id="backdrop" translation="[380,0]" width="900" height="506" loadDisplayMode="scaleToZoom" opacity="0.85"/>
+    <Poster id="backdrop" translation="[380,0]" width="900" height="506" loadWidth="1350" loadHeight="759" loadDisplayMode="scaleToZoom" opacity="0.85"/>
     <Poster translation="[380,0]" width="640" height="506" uri="pkg:/images/det-fade-left.png" loadDisplayMode="scaleToFill"/>
     <Poster translation="[380,300]" width="900" height="210" uri="pkg:/images/det-fade-bottom.png" loadDisplayMode="scaleToFill"/>
     <Rectangle translation="[0,506]" width="1280" height="214" color="0x1E1B17FF"/>
 
-    <Poster id="poster" translation="[80,110]" width="200" height="300" loadDisplayMode="scaleToZoom"/>
+    <Poster id="poster" translation="[80,110]" width="200" height="300" loadWidth="300" loadHeight="450" loadDisplayMode="scaleToZoom"/>
     <Rectangle translation="[80,424]" width="60" height="6" color="0xB4553CFF"/>
     <Rectangle translation="[146,424]" width="30" height="6" color="0xC8A45CFF"/>
     <Rectangle translation="[182,424]" width="16" height="6" color="0x46637FFF"/>

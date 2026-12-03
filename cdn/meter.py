@@ -21,7 +21,7 @@ class Meter:
         self._last_total = 0
         threading.Thread(target=self._sampler, daemon=True).start()
 
-    def add(self, client, resource, kind, n):
+    def add(self, client, resource, kind, n, pos=None, size=None):
         if n <= 0:
             return
         now = time.time()
@@ -34,6 +34,8 @@ class Meter:
                                                         "first": now, "last": now, "window": collections.deque()}
             s["bytes"] += n
             s["last"] = now
+            if pos is not None and size:
+                s["pos"], s["size"] = pos, size     # read position in the file (single files: buffer estimate)
             s["window"].append((now, n))
             while s["window"] and now - s["window"][0][0] > 5:
                 s["window"].popleft()
@@ -67,7 +69,8 @@ class Meter:
                 if now - s["last"] > idle or (client and s["client"] != client):
                     continue
                 out.append({"client": s["client"], "resource": s["resource"], "kind": s["kind"], "bytes": s["bytes"],
-                            "bps": self._rate(s, now), "since": int(s["first"]), "last": round(now - s["last"], 1)})
+                            "bps": self._rate(s, now), "since": int(s["first"]), "last": round(now - s["last"], 1),
+                            "pos": s.get("pos"), "size": s.get("size")})
         out.sort(key=lambda x: -x["bps"])
         return out
 

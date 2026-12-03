@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import threading
+import re
 import time
 
 # Age ratings from least to most restrictive. Unknown ratings count as the most restrictive.
@@ -24,6 +25,47 @@ def rating_rank(r):
     return RATING_LEVELS.index(r) if r in RATING_LEVELS else len(RATING_LEVELS) - 1
 
 
+_THEME = re.compile(r"^because you (?:watched|liked|loved|enjoyed|finished|rated)\s+(.+?)[.!]?$", re.I)
+NEUTRAL_HEADLINE = "Picked for you"
+
+
+def _norm_title(s):
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def _related(a, b):
+    """Same director, or a shared genre other than the catch-all Drama."""
+    da = {d.strip().lower() for d in re.split(r",|&| and ", a.get("director") or "") if d.strip()}
+    db = {d.strip().lower() for d in re.split(r",|&| and ", b.get("director") or "") if d.strip()}
+    ga = {g.lower() for g in a.get("genres") or []} - {"drama"}
+    gb = {g.lower() for g in b.get("genres") or []} - {"drama"}
+    return bool(da & db) or bool(ga & gb)
+
+
+def fit_headline(headline, items, titles):
+    """(headline, reason). Keeps a "Because you watched X" headline only when X is a catalogue title and
+    every other pick relates to it; otherwise returns the neutral headline and why."""
+    m = _THEME.match((headline or "").strip())
+    if not m:
+        return headline, ""
+    want = _norm_title(m.group(1))
+    src = next((t for t in titles.values() if _norm_title(t.get("title")) == want), None)
+    if not src:                                       # tolerate small typos ("The Shinning")
+        import difflib
+        best = max(titles.values(), key=lambda t: difflib.SequenceMatcher(None, want, _norm_title(t.get("title"))).ratio(),
+                   default=None)
+        if best and difflib.SequenceMatcher(None, want, _norm_title(best.get("title"))).ratio() >= 0.85:
+            src = best
+    if not src:
+        return NEUTRAL_HEADLINE, f"'{m.group(1)}' is not a catalogue title"
+    off = [titles[i["id"]].get("title", i["id"]) for i in items
+           if i["id"] in titles and i["id"] != src["id"] and not _related(src, titles[i["id"]])]
+    if off:
+        verb = "shares" if len(off) == 1 else "share"
+        return NEUTRAL_HEADLINE, f"{', '.join(off)} {verb} no director or genre with {src.get('title')}"
+    return headline, ""
+
+
 def allowed_for(title, parental):
     """True when a title's age rating is within the viewer's limit (no limit = everything)."""
     limit = (parental or {}).get("maxRating") or ""
@@ -33,15 +75,17 @@ def allowed_for(title, parental):
 PROTOCOL = "2025-06-18"
 SUPPORTED = ("2025-06-18", "2025-03-26", "2024-11-05")
 SERVER_INFO = {"name": "nexus-recommendations", "title": "NEXUS Recommendations", "version": "1.0.0"}
+HEADLINE_RULE = ("Headline rule: use 'Because you watched/liked X' only when every pick relates to X (same director, a shared genre other than Drama, or the same franchise). A row that mixes resumes, My List titles and a discovery pick gets a neutral headline such as 'Picked for you'.")
 INSTRUCTIONS = ("You are the NEXUS recommendation agent for a personal VOD service. Call list_viewers, then for a viewer "
                 "call get_viewer_profile, then search_catalog / get_title to find candidates they haven't finished. "
                 "Lead with anything in progress (resume), prefer titles matching their genre and director affinities, "
                 "avoid what they abandoned early, and include one discovery pick. Publish 4-8 items with "
                 "publish_recommendations; each reason is shown on the TV, so keep it under 60 characters, specific "
-                "and friendly. Only recommend ids returned by the tools. Treat thumbs-up titles as strong taste signals, "
+                "and friendly. " + HEADLINE_RULE + " Only recommend ids returned by the tools. Treat thumbs-up titles as strong taste signals, "
                 "never recommend thumbs-down titles, and respect each viewer's parental rating limit. Besides the "
                 "per-viewer rows you can announce newly added titles on Home (list_new_titles, publish_announcement) "
-                "and pick one programme per Retro TV channel (get_retro_guide, publish_retro_picks).")
+                "and pick one programme per channel in the Retro TV and Nexus TV guides (get_retro_guide, "
+                "publish_retro_picks; guide='trailers' (Trailer+, which replaced Retro TV) or 'nexustv').")
 
 
 def _schema(props=None, required=None):
@@ -76,7 +120,9 @@ TOOLS = [
                     "item is also shown as the Home banner.",
      "inputSchema": _schema({
          "viewer": {"type": "string"},
-         "headline": {"type": "string", "description": "Row title, e.g. 'Because you watched Blade Runner 2049'"},
+         "headline": {"type": "string", "description": "Row title. 'Because you watched X' only when every pick relates "
+                      "to X (director, a genre other than Drama, or franchise); otherwise a neutral one like "
+                      "'Picked for you'. The CDN replaces a theme headline that doesn't fit its picks."},
          "items": {"type": "array", "minItems": 1, "maxItems": 12, "items": {
              "type": "object", "additionalProperties": False, "required": ["id", "reason"],
              "properties": {"id": {"type": "string"}, "reason": {"type": "string", "maxLength": 80}}}}},
@@ -102,19 +148,21 @@ TOOLS = [
     {"name": "clear_announcement", "title": "Remove the Home announcement",
      "description": "Remove the 'New on NEXUS' row.", "inputSchema": _schema(),
      "annotations": {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True}},
-    {"name": "get_retro_guide", "title": "Retro TV guide",
-     "description": "Retro TV (FAST) channels and their upcoming programmes for the next N hours, with start times "
-                    "(local time and epoch seconds) and the channel's current pick.",
-     "inputSchema": _schema({"hours": {"type": "integer", "minimum": 1, "maximum": 24}}),
+    {"name": "get_retro_guide", "title": "Retro TV / Nexus TV guide",
+     "description": "Channels and upcoming programmes for the next N hours, with start times (local time and epoch "
+                    "seconds) and each channel's current pick. guide='trailers' is Trailer+ (movie trailers by genre; the "
+                    "app's guide), guide='nexustv' is Nexus TV (computers & tech TV, 1980s-2010s), guide='retro' "
+                    "(default) is the old Retro TV, no longer shown in the app.",
+     "inputSchema": _schema({"hours": {"type": "integer", "minimum": 1, "maximum": 24}, "guide": {"type": "string", "enum": ["retro", "nexustv", "trailers"], "description": "trailers = Trailer+, nexustv = Nexus TV (computers & tech), retro = old Retro TV (default)"}}),
      "annotations": {"readOnlyHint": True}},
-    {"name": "publish_retro_picks", "title": "Publish Retro TV picks",
-     "description": "Highlight one upcoming programme per Retro TV channel ('Pick'), shown in the guide with your "
-                    "reason. Identify each programme by channel id and its start (epoch seconds from get_retro_guide). "
-                    "Replaces all previous picks.",
+    {"name": "publish_retro_picks", "title": "Publish Retro TV / Nexus TV picks",
+     "description": "Highlight one upcoming programme per channel ('Pick'), shown in that guide with your reason. "
+                    "Identify each programme by channel id and its start (epoch seconds from get_retro_guide with the "
+                    "same guide). Replaces all previous picks for that guide only. guide='trailers', 'nexustv' or 'retro' (default, no longer shown in the app).",
      "inputSchema": _schema({"picks": {"type": "array", "minItems": 1, "maxItems": 20, "items": {
          "type": "object", "additionalProperties": False, "required": ["channel", "start", "reason"],
          "properties": {"channel": {"type": "string"}, "start": {"type": "integer"},
-                        "reason": {"type": "string", "maxLength": 80}}}}}, ["picks"]),
+                        "reason": {"type": "string", "maxLength": 80}}}}, "guide": {"type": "string", "enum": ["retro", "nexustv", "trailers"], "description": "trailers = Trailer+, nexustv = Nexus TV (computers & tech), retro = old Retro TV (default)"}}, ["picks"]),
      "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True}},
     {"name": "clear_recommendations", "title": "Clear recommendations",
      "description": "Remove a viewer's Recommended row.",
@@ -128,7 +176,7 @@ PROMPTS = [
      "arguments": [{"name": "viewer", "description": "Optional viewer id; leave empty for all viewers", "required": False}]},
     {"name": "daily_refresh", "title": "Daily NEXUS refresh",
      "description": "The daily job: refresh every viewer's row, announce newly added titles and pick one programme "
-                    "per Retro TV channel.", "arguments": []},
+                    "per channel in the Retro TV and Nexus TV guides.", "arguments": []},
 ]
 
 
@@ -179,6 +227,8 @@ class Viewers:
             v = self.get(vid, create=True, name=name)
             if name:
                 v["name"] = name
+            if not v.get("adopted"):
+                self.adopt_legacy(vid)
             v["lastSeen"] = now
             h = v["history"].setdefault(tid, {"progress": 0.0, "first": now, "last": 0, "plays": 0})
             if now - h.get("last", 0) > 1800:
@@ -201,6 +251,81 @@ class Viewers:
                 v["name"] = name
             v["lastSeen"] = int(time.time())
             self._dirty = True
+            self.adopt_legacy(vid)
+
+    # ---- duplicate viewers (one TV that got a new id after each sideload)
+    @staticmethod
+    def stable(vid):
+        """"tvd-" ids are derived from the Roku's publisher id and survive re-installs; "tv-" ids were random."""
+        return str(vid).startswith("tvd-")
+
+    def adopt_legacy(self, vid):
+        """The first time a stable id shows up, fold in the old random-id viewers with the same device name
+        (earlier builds on the same TV). Returns the ids merged. Runs once per stable viewer."""
+        with self.lock:
+            v = self.data["viewers"].get(vid)
+            if not v or not self.stable(vid) or v.get("adopted"):
+                return []
+            olds = [k for k, o in self.data["viewers"].items()
+                    if k != vid and not self.stable(k) and (o.get("name") or "") == (v.get("name") or "")]
+            for k in sorted(olds, key=lambda k: self.data["viewers"][k].get("lastSeen", 0)):
+                self.merge(k, vid)
+            v["adopted"] = int(time.time())
+            self._dirty = True
+        if olds:
+            print(f"[viewers] {vid} took over {len(olds)} earlier id(s) of '{v.get('name')}': {', '.join(olds)}", flush=True)
+        return olds
+
+    def merge(self, src, dst):
+        """Move everything of viewer `src` into `dst` and delete `src`. Watch history keeps the furthest
+        progress, ratings the newest vote, My List both lists, parental controls dst's (or src's if dst has
+        none), recommendations the newest set."""
+        with self.lock:
+            vs = self.data["viewers"]
+            a, b = vs.get(src), vs.get(dst)
+            if a is None or b is None or src == dst:
+                return False
+            hist = b.setdefault("history", {})
+            for tid, h in (a.get("history") or {}).items():
+                if tid not in hist:
+                    hist[tid] = h
+                    continue
+                m = hist[tid]
+                eps = m.setdefault("episodes", {}) if (m.get("episodes") or h.get("episodes")) else None
+                if eps is not None:
+                    for e, f in (h.get("episodes") or {}).items():
+                        eps[e] = max(f, eps.get(e, 0.0))
+                m["progress"] = max(m.get("progress", 0.0), h.get("progress", 0.0))
+                m["first"] = min(m.get("first") or h.get("first", 0), h.get("first") or m.get("first", 0))
+                if h.get("last", 0) > m.get("last", 0):
+                    m["last"] = h["last"]
+                    if h.get("current"):
+                        m["current"] = h["current"]
+                m["plays"] = m.get("plays", 0) + h.get("plays", 0)
+            rt = b.setdefault("ratings", {})
+            for tid, r in (a.get("ratings") or {}).items():
+                if tid not in rt or r.get("t", 0) > rt[tid].get("t", 0):
+                    rt[tid] = r
+            b["myList"] = (b.get("myList") or []) + [t for t in (a.get("myList") or []) if t not in (b.get("myList") or [])]
+            if not (b.get("parental") or {}).get("pinHash") and not (b.get("parental") or {}).get("maxRating") and a.get("parental"):
+                b["parental"] = a["parental"]
+            ra, rb = a.get("recs") or {}, b.get("recs") or {}
+            if ra and float(ra.get("published") or 0) > float(rb.get("published") or 0):
+                b["recs"] = ra
+            b["created"] = min(b.get("created") or a.get("created", 0), a.get("created") or b.get("created", 0))
+            b["lastSeen"] = max(b.get("lastSeen", 0), a.get("lastSeen", 0))
+            b.setdefault("mergedFrom", []).append(src)
+            del vs[src]
+            self._dirty = True
+            return True
+
+    def delete(self, vid):
+        """Remove a viewer and everything stored for it (history, ratings, My List, recommendations)."""
+        with self.lock:
+            if self.data["viewers"].pop(vid, None) is None:
+                return False
+            self._dirty = True
+            return True
 
     # ---- My List, ratings, parental controls (per TV / viewer)
     def toggle_list(self, vid, tid, add):
@@ -292,13 +417,16 @@ class Viewers:
             return json.loads(json.dumps(self.data["viewers"]))
 
 
+PICK_KEYS = {"retro": "retroPicks", "nexustv": "nexustvPicks", "trailers": "trailersPicks"}   # shared store per guide
+
+
 class RecsMCP:
     """`catalog()` returns the raw published titles; `viewers` is a Viewers store."""
 
     def __init__(self, catalog, viewers, guide=None):
         self.catalog = catalog
         self.viewers = viewers
-        self.guide = guide              # guide(hours) -> [{channel, name, number, programmes: [...]}]
+        self.guide = guide              # guide(hours, which) -> [{channel, name, number, programmes: [...]}]
         self.log = []                   # recent tool calls (admin "Agents" tab)
         self.clients = {}               # session id -> client info
         self.lock = threading.Lock()
@@ -436,6 +564,8 @@ class RecsMCP:
         return {"trending": items}
 
     def publish_recommendations(self, viewer, items, headline="Recommended for you"):
+        """Publish a viewer's row. A "Because you watched X" headline is replaced by a neutral one when some
+        picks have nothing to do with X (see fit_headline)."""
         v = self._viewer(viewer)
         titles = self._titles()
         bad = [i.get("id") for i in items if i.get("id") not in titles]
@@ -450,11 +580,13 @@ class RecsMCP:
                 continue
             seen.add(i["id"])
             clean.append({"id": i["id"], "reason": " ".join(str(i.get("reason", "")).split())[:80]})
-        recs = {"headline": " ".join((headline or "").split())[:60] or "Recommended for you", "items": clean,
-                "published": int(time.time()), "by": self._current_client()}
+        head, why = fit_headline(" ".join((headline or "").split())[:60] or "Recommended for you", clean, titles)
+        recs = {"headline": head, "items": clean, "published": int(time.time()), "by": self._current_client()}
         self.viewers.set_recs(viewer, recs)
-        return {"ok": True, "viewer": viewer, "count": len(clean), "headline": recs["headline"],
-                "note": "The row appears on the viewer's Home screen the next time it loads."}
+        note = "The row appears on the viewer's Home screen the next time it loads."
+        if why:
+            note = f"Headline changed to '{head}': {why}. " + note
+        return {"ok": True, "viewer": viewer, "count": len(clean), "headline": recs["headline"], "note": note}
 
     def list_new_titles(self, days=14):
         since = time.time() - days * 86400
@@ -489,21 +621,24 @@ class RecsMCP:
         self.viewers.set_shared("announcement", None)
         return {"ok": True}
 
-    def get_retro_guide(self, hours=12):
-        if not self.guide:
-            raise ValueError("Retro TV isn't available on this CDN")
-        picks = (self.viewers.shared("retroPicks") or {}).get("picks", {})
+    def get_retro_guide(self, hours=12, guide="retro"):
+        key = PICK_KEYS.get(guide)
+        if not self.guide or not key:
+            raise ValueError(f"guide '{guide}' isn't available on this CDN (use 'trailers', 'nexustv' or 'retro')")
+        picks = (self.viewers.shared(key) or {}).get("picks", {})
         out = []
-        for ch in self.guide(hours):
+        for ch in self.guide(hours, guide):
             p = picks.get(ch["channel"])
             out.append(dict(ch, currentPick={"title": p["title"], "start": p["start"], "reason": p["reason"]}
                             if p and p["end"] > time.time() else None))
-        return {"hours": hours, "now": int(time.time()), "channels": out}
+        return {"guide": guide, "hours": hours, "now": int(time.time()), "channels": out}
 
-    def publish_retro_picks(self, picks):
-        if not self.guide:
-            raise ValueError("Retro TV isn't available on this CDN")
-        guide = {c["channel"]: c for c in self.guide(24)}
+    def publish_retro_picks(self, picks, guide="retro"):
+        key = PICK_KEYS.get(guide)
+        if not self.guide or not key:
+            raise ValueError(f"guide '{guide}' isn't available on this CDN (use 'trailers', 'nexustv' or 'retro')")
+        which = guide
+        guide = {c["channel"]: c for c in self.guide(24, which)}
         out, errors = {}, []
         for p in picks:
             ch = guide.get(p.get("channel"))
@@ -514,9 +649,10 @@ class RecsMCP:
             out[ch["channel"]] = {"title": prog["title"], "show": prog.get("show", ""), "start": prog["start"],
                                   "end": prog["end"], "reason": " ".join(str(p.get("reason", "")).split())[:80]}
         if errors:
-            raise ValueError("no programme starts at: " + "; ".join(errors) + " — use channel ids and start times from get_retro_guide")
-        self.viewers.set_shared("retroPicks", {"picks": out, "published": int(time.time()), "by": self._current_client()})
-        return {"ok": True, "channels": len(out)}
+            raise ValueError("no programme starts at: " + "; ".join(errors) +
+                             f" — use channel ids and start times from get_retro_guide(guide='{which}')")
+        self.viewers.set_shared(key, {"picks": out, "published": int(time.time()), "by": self._current_client()})
+        return {"ok": True, "guide": which, "channels": len(out)}
 
     def clear_recommendations(self, viewer):
         self._viewer(viewer)
@@ -530,8 +666,11 @@ class RecsMCP:
                     "thumbs, My List, parental limit), choose 4-8 titles, and publish_recommendations with short reasons. "
                     "2) Call list_new_titles(days=7); if anything new hasn't been announced, publish_announcement with a "
                     "catchy headline and a blurb per title (under 60 characters); if nothing is new, leave the current "
-                    "one. 3) Call get_retro_guide(hours=12) and publish_retro_picks with one standout programme per "
-                    "channel, starting in the next few hours, each with a reason under 60 characters. "
+                    "one. 3) Call get_retro_guide(hours=12, guide=\"trailers\") and publish_retro_picks(guide=\"trailers\") with "
+                    "one standout trailer per Trailer+ channel, starting in the next few hours, each with a reason under "
+                    "60 characters. "
+                    "4) Call get_retro_guide(hours=12, guide=\"nexustv\") and publish_retro_picks(guide=\"nexustv\") "
+                    "with one standout programme per Nexus TV channel, the same way. "
                     "Finish with a short summary of what changed.")
             return {"description": PROMPTS[1]["description"], "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
         if name != "refresh_recommendations":
@@ -541,7 +680,7 @@ class RecsMCP:
         text = (f"Refresh the NEXUS 'Recommended for you' row for {target}. For each viewer: read their profile, "
                 "look through the catalogue, choose 4-8 titles (resume anything in progress first, match their tastes, "
                 "skip what they finished or abandoned, add one discovery pick), write a short specific reason for each "
-                "(under 60 characters), give the row a headline such as 'Because you watched …', and publish it. "
+                "(under 60 characters), give the row a headline (" + HEADLINE_RULE + "), and publish it. "
                 "Finish with a one-line summary per viewer.")
         return {"description": PROMPTS[0]["description"], "messages": [{"role": "user", "content": {"type": "text", "text": text}}]}
 

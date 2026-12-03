@@ -6,10 +6,18 @@ sub init()
     m.phText = m.top.findNode("phText")
     m.phBar = m.top.findNode("phBar")
     m.dots = m.top.findNode("dots")
-    SetFont(m.title, 13)
+    SetFont(m.title, 15)
     SetFont(m.year, 11, true)
     SetFont(m.phText, 14, true)
     SetFont(m.top.findNode("badgeText"), 10, true)
+    m.poster.observeField("loadStatus", "onPosterLoad")
+end sub
+
+' the placeholder title would show through covers with transparent or letterboxed edges
+sub onPosterLoad()
+    loaded = (m.poster.loadStatus = "ready")
+    m.phText.visible = not loaded
+    m.phBar.visible = not loaded
 end sub
 
 sub onContent()
@@ -21,9 +29,21 @@ sub onContent()
     y = AnyToStr(it.year)
     if y = "0" then y = "—"
     kind = AnyToStr(it.kind)
-    if kind <> "Film" then y = y + "  ·  " + UCase(kind)
+    if kind <> "Film" then y = y + " · " + UCase(kind)
     m.year.text = y
+    ' chip in the poster's bottom-right corner, as wide as its text
+    m.year.width = 0
+    w = m.year.boundingRect().width + 12
+    if w < 40 then w = 40
+    m.year.width = w
+    m.year.translation = [134 - w, 186]
+    yb = m.top.findNode("yearBg")
+    yb.width = w
+    yb.translation = [134 - w, 186]
+    m.phText.visible = true
+    m.phBar.visible = true
     m.poster.uri = AnyToStr(it.poster)
+    if m.poster.loadStatus = "ready" then onPosterLoad()
     accents = ["0x46637FFF", "0xB4553CFF", "0x7A7A52FF", "0xC8A45CFF"]
     m.phBar.color = accents[AnyToNum(it.year) MOD 4]
     inNexus = AnyToStr(it.nexusId) <> ""

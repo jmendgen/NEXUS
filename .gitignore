@@ -4,6 +4,8 @@
 Sample Videos/
 *.dmg
 cdn/media/videos/
+# Adaptive HLS ladders are made from those videos
+cdn/media/hls/
 # Subtitles ripped from commercial releases
 cdn/media/subtitles/
 # Third-party commercials (and their scrub sprites); the generated nexus-ad-* spots are kept
@@ -22,9 +24,12 @@ tools/build/
 # trick/ holds frames captured from the episodes. Caches, covers and seed.json are versioned.
 cdn/data/db.json
 cdn/data/viewers.json
+cdn/data/trailers_cache.json
 cdn/data/trick/
 
 # --- Python / macOS --------------------------------------------------------------------
 __pycache__/
 *.pyc
 .DS_Store
+cdn/data/imdb/
+cdn/data/trailer_thumbs/

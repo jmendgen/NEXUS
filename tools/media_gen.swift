@@ -180,6 +180,27 @@ func navIcons() {
     c.move(to: CGPoint(x: 24, y: 15)); c.addLine(to: CGPoint(x: 33, y: 5)); c.strokePath()
     fill(c, 0xFFFFFF, CGRect(x: 14, y: 24, width: 20, height: 10))
     save(c, "\(rokuImages)/icon-retro.png")
+    // Recommendation mark: four-pointed diamond star (the agent's picks and reasons), tinted gold in-app.
+    // Drawn as an image because the Roku system font has no glyph for U+2726 and shows a box.
+    c = makeContext(32, 32)
+    let star = CGMutablePath(), cx: CGFloat = 16, cy: CGFloat = 16, r: CGFloat = 15, k: CGFloat = 4.2
+    star.move(to: CGPoint(x: cx, y: cy - r))
+    star.addQuadCurve(to: CGPoint(x: cx + r, y: cy), control: CGPoint(x: cx + k, y: cy - k))
+    star.addQuadCurve(to: CGPoint(x: cx, y: cy + r), control: CGPoint(x: cx + k, y: cy + k))
+    star.addQuadCurve(to: CGPoint(x: cx - r, y: cy), control: CGPoint(x: cx - k, y: cy + k))
+    star.addQuadCurve(to: CGPoint(x: cx, y: cy - r), control: CGPoint(x: cx - k, y: cy - k))
+    star.closeSubpath()
+    c.setFillColor(rgb(0xFFFFFF)); c.addPath(star); c.fillPath()
+    save(c, "\(rokuImages)/spark.png")
+    // Nexus TV: heart (same shape as the intro heart), tinted red in-app
+    c = makeContext(s, s); c.setFillColor(rgb(0xFFFFFF)); c.addPath(heartPath(24, 25, 38)); c.fillPath()
+    save(c, "\(rokuImages)/icon-nexustv.png")
+    // Radio: Braun-style receiver (rounded body, grille dots, tuning line)
+    c = makeContext(s, s); c.setStrokeColor(rgb(0xFFFFFF)); c.setLineWidth(4)
+    c.addPath(CGPath(roundedRect: CGRect(x: 4, y: 11, width: 40, height: 28), cornerWidth: 7, cornerHeight: 7, transform: nil)); c.strokePath()
+    for i in 0..<3 { for j in 0..<3 { circle(c, 0xFFFFFF, 13 + CGFloat(i) * 6, 19 + CGFloat(j) * 6, 2) } }
+    fill(c, 0xFFFFFF, CGRect(x: 32, y: 17, width: 3, height: 16))
+    save(c, "\(rokuImages)/icon-radio.png")
     // Music: Bauhaus eighth note (circle head, stem, flag)
     c = makeContext(s, s); circle(c, 0xFFFFFF, 17, 36, 8)
     fill(c, 0xFFFFFF, CGRect(x: 22, y: 6, width: 4, height: 31))
@@ -240,6 +261,8 @@ func navIcons() {
     save(c, "\(rokuImages)/splash-bg.png")
     // circular avatar mask-ring
     c = makeContext(96, 96); c.setStrokeColor(rgb(0xFFFFFF)); c.setLineWidth(4); c.strokeEllipse(in: CGRect(x: 2, y: 2, width: 92, height: 92)); save(c, "\(rokuImages)/ring.png")
+    // white disc the Live cards tint per channel and letter with the streamer's initials
+    c = makeContext(160, 160); circle(c, 0xFFFFFF, 80, 80, 79); save(c, "\(rokuImages)/avatar-disc.png")
 }
 
 /// 9-patch focus frame (1px marker border: top/left = stretch regions).
@@ -428,14 +451,185 @@ func demoAds() {
     }
 }
 
+// ---------------------------------------------------------------- intro heart (rises from the final "S")
+// 144x144 px = 72x72 design px at 2x; the heart is 26 design px wide, centred, with a soft red glow.
+func heartPath(_ cx: CGFloat, _ cy: CGFloat, _ size: CGFloat) -> CGPath {
+    let w = size, h = size * 0.9
+    let p = CGMutablePath()
+    let top = cy - h * 0.5, bottom = cy + h * 0.5
+    p.move(to: CGPoint(x: cx, y: bottom))
+    p.addCurve(to: CGPoint(x: cx - w * 0.5, y: top + h * 0.32), control1: CGPoint(x: cx - w * 0.12, y: bottom - h * 0.22), control2: CGPoint(x: cx - w * 0.5, y: top + h * 0.62))
+    p.addArc(center: CGPoint(x: cx - w * 0.25, y: top + h * 0.28), radius: w * 0.25, startAngle: .pi * 1.02, endAngle: .pi * 2, clockwise: false)
+    p.addArc(center: CGPoint(x: cx + w * 0.25, y: top + h * 0.28), radius: w * 0.25, startAngle: .pi, endAngle: .pi * 1.98, clockwise: false)
+    p.addCurve(to: CGPoint(x: cx, y: bottom), control1: CGPoint(x: cx + w * 0.5, y: top + h * 0.62), control2: CGPoint(x: cx + w * 0.12, y: bottom - h * 0.22))
+    p.closeSubpath()
+    return p
+}
+
+// ---------------------------------------------------------------- NEXUS Radio (Braun-inspired receiver)
+// The scale geometry here must match RadioView.brs: x0 = 48, x1 = 532, FM 87.5-108 MHz, AM 520-1620 kHz.
+let RADIO_LED: UInt32 = 0xFF6A1A, RADIO_BODY: UInt32 = 0xE7E3DA, RADIO_INK: UInt32 = 0x3A3732
+func roundRect(_ c: CGContext, _ r: CGRect, _ rad: CGFloat) -> CGPath {
+    CGPath(roundedRect: r, cornerWidth: rad, cornerHeight: rad, transform: nil)
+}
+func radioDigits() {
+    // 7-segment digits, white (tinted in-app), slight forward slant
+    let segs: [Character: String] = ["0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "5": "afgcd",
+                                     "6": "afgedc", "7": "abc", "8": "abcdefg", "9": "abcdfg", "-": "g"]
+    let t: CGFloat = 10, g: CGFloat = 2
+    func hseg(_ c: CGContext, _ x0: CGFloat, _ x1: CGFloat, _ y: CGFloat) {
+        triangle(c, 0xFFFFFF, [CGPoint(x: x0, y: y), CGPoint(x: x0 + t / 2, y: y - t / 2), CGPoint(x: x1 - t / 2, y: y - t / 2),
+                               CGPoint(x: x1, y: y), CGPoint(x: x1 - t / 2, y: y + t / 2), CGPoint(x: x0 + t / 2, y: y + t / 2)])
+    }
+    func vseg(_ c: CGContext, _ x: CGFloat, _ y0: CGFloat, _ y1: CGFloat) {
+        triangle(c, 0xFFFFFF, [CGPoint(x: x, y: y0), CGPoint(x: x + t / 2, y: y0 + t / 2), CGPoint(x: x + t / 2, y: y1 - t / 2),
+                               CGPoint(x: x, y: y1), CGPoint(x: x - t / 2, y: y1 - t / 2), CGPoint(x: x - t / 2, y: y0 + t / 2)])
+    }
+    for (ch, on) in segs {
+        let c = makeContext(72, 108)
+        c.concatenate(CGAffineTransform(a: 1, b: 0, c: -0.1, d: 1, tx: 13, ty: 0))     // italic slant
+        let L: CGFloat = 5, R: CGFloat = 55, T: CGFloat = 5, M: CGFloat = 54, B: CGFloat = 103
+        for s in on {
+            switch s {
+            case "a": hseg(c, L + g, R - g, T)
+            case "g": hseg(c, L + g, R - g, M)
+            case "d": hseg(c, L + g, R - g, B)
+            case "f": vseg(c, L, T + g, M - g)
+            case "b": vseg(c, R, T + g, M - g)
+            case "e": vseg(c, L, M + g, B - g)
+            default: vseg(c, R, M + g, B - g)
+            }
+        }
+        save(c, "\(rokuImages)/led-\(ch == "-" ? "minus" : String(ch)).png")
+    }
+    let d = makeContext(24, 108); circle(d, 0xFFFFFF, 10, 101, 6); save(d, "\(rokuImages)/led-dot.png")
+}
+func radioAssets() {
+    radioDigits()
+    // receiver body: warm off-white, soft top light, hairline edge
+    var c = makeContext(944, 548)
+    c.addPath(roundRect(c, CGRect(x: 0, y: 0, width: 944, height: 548), 28)); c.clip()
+    let grad = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [rgb(0xF2EFE8), rgb(RADIO_BODY), rgb(0xD9D4C9)] as CFArray,
+                          locations: [0, 0.5, 1])!
+    c.drawLinearGradient(grad, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: 548), options: [])
+    c.resetClip()
+    c.setStrokeColor(rgb(0xBDB7AB)); c.setLineWidth(2)
+    c.addPath(roundRect(c, CGRect(x: 1, y: 1, width: 942, height: 546), 27)); c.strokePath()
+    save(c, "\(rokuImages)/radio-body.png")
+    // LED display glass
+    c = makeContext(552, 196)
+    c.addPath(roundRect(c, CGRect(x: 0, y: 0, width: 552, height: 196), 14)); c.clip()
+    fill(c, 0x100E0C, CGRect(x: 0, y: 0, width: 552, height: 196))
+    triangle(c, 0xFFFFFF, [CGPoint(x: 0, y: 0), CGPoint(x: 230, y: 0), CGPoint(x: 120, y: 196), CGPoint(x: 0, y: 196)], 0.035)   // glass sheen
+    c.resetClip()
+    c.setStrokeColor(rgb(0x000000, 0.55)); c.setLineWidth(3)
+    c.addPath(roundRect(c, CGRect(x: 1.5, y: 1.5, width: 549, height: 193), 13)); c.strokePath()
+    save(c, "\(rokuImages)/radio-glass.png")
+    // perforated speaker grille
+    c = makeContext(320, 332)
+    var y: CGFloat = 12
+    while y < 328 { var x: CGFloat = 12; while x < 316 { circle(c, 0x2B2925, x, y, 4.4); x += 14 }; y += 14 }
+    save(c, "\(rokuImages)/radio-grille.png")
+    // preset keys (off-white / Braun orange) and the focus ring
+    for (name, top, bot) in [("radio-key", UInt32(0xF7F5F0), UInt32(0xD6D1C6)), ("radio-key-on", UInt32(0xFF8A3D), UInt32(0xD9541A))] {
+        c = makeContext(64, 64)
+        circle(c, 0x000000, 32, 34, 30, 0.18)
+        c.addEllipse(in: CGRect(x: 3, y: 2, width: 58, height: 58)); c.clip()
+        let g2 = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [rgb(top), rgb(bot)] as CFArray, locations: [0, 1])!
+        c.drawLinearGradient(g2, start: CGPoint(x: 0, y: 2), end: CGPoint(x: 0, y: 60), options: [])
+        c.resetClip()
+        save(c, "\(rokuImages)/\(name).png")
+    }
+    c = makeContext(80, 80); c.setStrokeColor(rgb(0xFFFFFF)); c.setLineWidth(4)
+    c.addEllipse(in: CGRect(x: 4, y: 4, width: 72, height: 72)); c.strokePath(); save(c, "\(rokuImages)/radio-ring.png")
+    // tuning scale: FM row on top, AM row below
+    c = makeContext(552, 120)
+    c.addPath(roundRect(c, CGRect(x: 0, y: 0, width: 552, height: 120), 10)); c.setFillColor(rgb(0xF3F0EA)); c.fillPath()
+    let x0: CGFloat = 48, x1: CGFloat = 532
+    func fx(_ f: CGFloat) -> CGFloat { x0 + (f - 87.5) / (108 - 87.5) * (x1 - x0) }
+    func ax(_ f: CGFloat) -> CGFloat { x0 + (f - 520) / (1620 - 520) * (x1 - x0) }
+    _ = text(c, "FM", 12, 30, size: 13, font: "Futura-Bold", color: RADIO_INK)
+    _ = text(c, "AM", 12, 88, size: 13, font: "Futura-Bold", color: RADIO_INK)
+    var f: CGFloat = 88
+    while f <= 108.01 {
+        let major = Int((f * 2).rounded()) % 8 == 0
+        fill(c, RADIO_INK, CGRect(x: fx(f) - 0.75, y: major ? 32 : 39, width: 1.5, height: major ? 14 : 7))
+        if major { _ = text(c, String(Int(f)), fx(f) - 9, 12, size: 12, font: "Futura-Medium", color: RADIO_INK) }
+        f += 0.5
+    }
+    fill(c, 0xCFC9BD, CGRect(x: 12, y: 59, width: 528, height: 1))
+    var a: CGFloat = 550
+    while a <= 1600 {
+        let major = Int(a) % 200 == 0
+        fill(c, RADIO_INK, CGRect(x: ax(a) - 0.75, y: major ? 92 : 99, width: 1.5, height: major ? 14 : 7))
+        if major { _ = text(c, String(Int(a)), ax(a) - (a >= 1000 ? 14 : 10), 71, size: 12, font: "Futura-Medium", color: RADIO_INK) }
+        a += 50
+    }
+    save(c, "\(rokuImages)/radio-scale.png")
+}
+
+
+// ---------------------------------------------------------------- NEXUS Amp (classic desktop-player skin for Music)
+func ampAssets() {
+    // analyzer gradient: green at the bottom, yellow, red at the top
+    var c = makeContext(16, 256)
+    let g = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB),
+                       colors: [rgb(0xFF2A10), rgb(0xF2D21A), rgb(0x3BD62A), rgb(0x169A2A)] as CFArray, locations: [0, 0.35, 0.72, 1])!
+    c.drawLinearGradient(g, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: 256), options: [])
+    save(c, "\(rokuImages)/amp-grad.png")
+    // title-bar grip: fine horizontal ridges (white, tinted in-app)
+    c = makeContext(200, 12)
+    for y in stride(from: 1, to: 12, by: 3) { fill(c, 0xFFFFFF, CGRect(x: 0, y: y, width: 200, height: 1)) }
+    save(c, "\(rokuImages)/amp-grip.png")
+    // bevelled button (normal / lit)
+    for (name, top, bot) in [("amp-btn", UInt32(0x8C8CA0), UInt32(0x464658)), ("amp-btn-on", UInt32(0xE8C46A), UInt32(0x9A6E1E))] {
+        c = makeContext(52, 36)
+        let gb = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [rgb(top), rgb(bot)] as CFArray, locations: [0, 1])!
+        c.drawLinearGradient(gb, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: 36), options: [])
+        fill(c, 0xFFFFFF, CGRect(x: 0, y: 0, width: 52, height: 1), 0.55); fill(c, 0xFFFFFF, CGRect(x: 0, y: 0, width: 1, height: 36), 0.4)
+        fill(c, 0x000000, CGRect(x: 0, y: 35, width: 52, height: 1), 0.7); fill(c, 0x000000, CGRect(x: 51, y: 0, width: 1, height: 36), 0.6)
+        save(c, "\(rokuImages)/\(name).png")
+    }
+    // slider thumb
+    c = makeContext(28, 14)
+    let gt = CGGradient(colorsSpace: CGColorSpace(name: CGColorSpace.sRGB), colors: [rgb(0xF0D890), rgb(0xA07828)] as CFArray, locations: [0, 1])!
+    c.drawLinearGradient(gt, start: CGPoint(x: 0, y: 0), end: CGPoint(x: 0, y: 14), options: [])
+    fill(c, 0x000000, CGRect(x: 0, y: 13, width: 28, height: 1), 0.6)
+    for x in [10, 13, 16] { fill(c, 0x5A4010, CGRect(x: x, y: 4, width: 1, height: 6)) }
+    save(c, "\(rokuImages)/amp-thumb.png")
+    // transport glyphs (white, 24x24)
+    func glyph(_ name: String, _ draw: (CGContext) -> Void) { let gc = makeContext(24, 24); draw(gc); save(gc, "\(rokuImages)/amp-\(name).png") }
+    glyph("prev") { gc in fill(gc, 0xFFFFFF, CGRect(x: 3, y: 5, width: 3, height: 14))
+        triangle(gc, 0xFFFFFF, [CGPoint(x: 13, y: 5), CGPoint(x: 13, y: 19), CGPoint(x: 6, y: 12)])
+        triangle(gc, 0xFFFFFF, [CGPoint(x: 21, y: 5), CGPoint(x: 21, y: 19), CGPoint(x: 14, y: 12)]) }
+    glyph("play") { gc in triangle(gc, 0xFFFFFF, [CGPoint(x: 6, y: 4), CGPoint(x: 6, y: 20), CGPoint(x: 20, y: 12)]) }
+    glyph("pause") { gc in fill(gc, 0xFFFFFF, CGRect(x: 6, y: 5, width: 4, height: 14)); fill(gc, 0xFFFFFF, CGRect(x: 14, y: 5, width: 4, height: 14)) }
+    glyph("stop") { gc in fill(gc, 0xFFFFFF, CGRect(x: 6, y: 6, width: 12, height: 12)) }
+    glyph("next") { gc in triangle(gc, 0xFFFFFF, [CGPoint(x: 3, y: 5), CGPoint(x: 3, y: 19), CGPoint(x: 10, y: 12)])
+        triangle(gc, 0xFFFFFF, [CGPoint(x: 11, y: 5), CGPoint(x: 11, y: 19), CGPoint(x: 18, y: 12)])
+        fill(gc, 0xFFFFFF, CGRect(x: 18, y: 5, width: 3, height: 14)) }
+    glyph("eject") { gc in triangle(gc, 0xFFFFFF, [CGPoint(x: 4, y: 14), CGPoint(x: 20, y: 14), CGPoint(x: 12, y: 5)])
+        fill(gc, 0xFFFFFF, CGRect(x: 4, y: 16, width: 16, height: 3)) }
+}
+
+func introHeart() {
+    let s: CGFloat = 2, c = makeContext(144, 144)
+    c.scaleBy(x: s, y: s)
+    c.setShadow(offset: .zero, blur: 16 * s, color: rgb(0xE04A3F, 0.85))
+    c.setFillColor(rgb(0xE04A3F)); c.addPath(heartPath(36, 36, 26)); c.fillPath()
+    c.setShadow(offset: .zero, blur: 0, color: nil)
+    c.setFillColor(rgb(0xFFFFFF, 0.28)); c.fillEllipse(in: CGRect(x: 36 - 26 * 0.36, y: 36 - 26 * 0.36, width: 26 * 0.18, height: 26 * 0.14))
+    save(c, "\(rokuImages)/intro-heart.png")
+}
+
 // ---------------------------------------------------------------- main
 if mode == "art" || mode == "all" {
     print("artwork…")
     for a in loadCatalog() { poster(a); backdrop(a) }
     avatar(1, "XQ", RED); avatar(2, "AR", BLUE); avatar(3, "AM", OCHRE)
-    navIcons(); focusNinePatch(); gradients(); nexusLetters()
+    navIcons(); focusNinePatch(); gradients(); nexusLetters(); introHeart(); radioAssets(); ampAssets()
 }
-if mode == "brand" { navIcons(); nexusLetters() }   // icon, splash and intro artwork only
+if mode == "brand" { navIcons(); nexusLetters(); introHeart(); radioAssets(); ampAssets() }   // icon, splash and intro artwork only
 /// One 1080p clip per catalog title / episode that has a local media/videos/*-1080p.mp4 source.
 func catalogVideos() {
     let p = root + "/cdn/data/seed.json"

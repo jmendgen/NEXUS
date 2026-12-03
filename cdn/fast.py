@@ -19,6 +19,8 @@ from datetime import datetime, timedelta
 
 # public domain or Creative Commons, but never NonCommercial (these channels carry ads)
 LICENSE_FILTER = "(licenseurl:*publicdomain* OR licenseurl:*creativecommons*) AND NOT licenseurl:*-nc*"
+# Nexus TV (no ads): any Creative Commons licence, non-commercial ones included
+LICENSE_CC_ANY = "(licenseurl:*publicdomain* OR licenseurl:*creativecommons*)"
 UA = "NexusCDN/1.0 (personal media server; Internet Archive public-domain FAST channels)"
 POOL_TTL = 7 * 86400
 PREFERRED_FORMATS = ["h.264", "h.264 IA", "512Kb MPEG4", "MPEG4"]
@@ -57,8 +59,112 @@ DEFAULT_CHANNELS = [
 ]
 
 
-def default_config():
-    return {"channels": [dict(c, enabled=True, pin=[], exclude=[]) for c in DEFAULT_CHANNELS]}
+WORLDTV_PART = 1800        # "recordings" channels: one long TV News Archive file split into 30-minute blocks
+
+
+# Nexus TV: ten channels of computer & tech television from the Internet Archive collection
+# "Computers & Technology Videos" (archive.org/details/computersandtechvideos), 1980s to 2010s.
+# Streamed from archive.org without ads. "licence": "cc" accepts any Creative Commons licence
+# (most of these shows are BY-NC-SA, fine without ads); "collection" trusts a collection the
+# Internet Archive runs with the show's producer (Computer Chronicles, Net Cafe).
+NEXUS_CHANNELS = [
+    {"id": "chron80", "series": "Computer Chronicles", "number": 1, "name": "Chronicles '80s", "region": "1983–1989 · Computer Chronicles",
+     "color": "0xD7263DFF", "collections": ["computerchronicles"], "licence": "collection",
+     "years": [1983, 1989], "excludePrefix": "ar_", "minLength": 900, "maxLength": 2400, "items": 70, "perShow": 1},
+    {"id": "chron90", "series": "Computer Chronicles", "number": 2, "name": "Chronicles '90s", "region": "1990–2002 · Computer Chronicles",
+     "color": "0xC8A45CFF", "collections": ["computerchronicles"], "licence": "collection",
+     "years": [1990, 2002], "excludePrefix": "ar_", "minLength": 900, "maxLength": 2400, "items": 70, "perShow": 1},
+    {"id": "netcafe", "series": "Net Cafe", "number": 3, "name": "Net Cafe", "region": "1996–2002 · the early web",
+     "color": "0x46637FFF", "collections": ["netcafe"], "licence": "collection",
+     "minLength": 900, "maxLength": 2400, "items": 70, "perShow": 1},
+    {"id": "bbs", "series": "Retro computing", "number": 4, "name": "Bulletin Board", "region": "1980s computing · BBS & Apple II",
+     "color": "0x7A7A52FF", "collections": ["bbs_documentary", "kansasfest"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 50, "perShow": 2},
+    {"id": "dltv", "series": "DL.TV", "number": 5, "name": "DL.TV", "region": "2005–2009 · digital life",
+     "color": "0x5E8C8AFF", "collections": ["dl-tv"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 60, "perShow": 1},
+    {"id": "cranky", "series": "Cranky Geeks", "number": 6, "name": "Cranky Geeks", "region": "2006–2010 · tech panel",
+     "color": "0xD9822BFF", "collections": ["crankygeeks"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 60, "perShow": 1},
+    {"id": "digg", "series": "Diggnation", "number": 7, "name": "Diggnation", "region": "2005–2012 · web culture",
+     "color": "0x2D5DA8FF", "collections": ["diggnationseries"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 60, "perShow": 1},
+    {"id": "hak5", "series": "Hak5", "number": 8, "name": "Hak5", "region": "2005–2013 · hacking & DIY",
+     "color": "0x3E7C59FF", "collections": ["hak5show"], "licence": "cc",
+     "minLength": 600, "maxLength": 5400, "items": 60, "perShow": 1},
+    {"id": "benheck", "series": "The Ben Heck Show", "number": 9, "name": "Ben Heck Show", "region": "2010–2014 · hardware hacks",
+     "color": "0xB4553CFF", "collections": ["benheckshow"], "licence": "cc",
+     "minLength": 300, "maxLength": 3600, "items": 70, "perShow": 1},
+    {"id": "tnt", "series": "Tech News Today", "number": 10, "name": "Tech News Today", "region": "2010–2016 · daily tech news",
+     "color": "0x8A1538FF", "collections": ["tech-news-today"], "licence": "cc",
+     "minLength": 900, "maxLength": 5400, "items": 60, "perShow": 1},
+]
+
+
+# NEXUS Radio: twenty stations built from 1980s and 1990s broadcasts in the Internet Archive
+# "Old Time Radio" collection (archive.org/details/oldtimeradio). Each station groups series by
+# title; music stations sit on the FM dial, talk on AM. Streamed from archive.org, no ads.
+RADIO_YEARS = "(year:[1980 TO 1999] OR date:[1980-01-01 TO 1999-12-31])"
+RADIO_CHANNELS = [
+    # ---- music (FM)
+    {"id": "tuna", "number": 1, "name": "Charlie Tuna", "band": "FM", "freq": "88.3", "kind": "music",
+     "tagline": "Top 40 radio on AFRTS", "titles": ["Charlie Tuna"]},
+    {"id": "wolfman", "number": 2, "name": "Wolfman Jack", "band": "FM", "freq": "90.1", "kind": "music",
+     "tagline": "Rock & soul on American Forces Radio", "titles": ["American Forces Vietnam Network", "Wolfman Jack"]},
+    {"id": "wfuv", "number": 3, "name": "WFUV Big Broadcast", "band": "FM", "freq": "90.7", "kind": "music",
+     "tagline": "Big band, crooners & classic radio", "titles": ["WFUV"]},
+    {"id": "kteq", "number": 4, "name": "KTEQ College FM", "band": "FM", "freq": "91.3", "kind": "music",
+     "tagline": "Early-90s college radio", "titles": ["KTEQ-FM"]},
+    {"id": "wave", "number": 5, "name": "The Wave", "band": "FM", "freq": "94.7", "kind": "music",
+     "tagline": "Smooth jazz & station airchecks", "titles": ["Station Aircheck Archives", "Smooth Jazz Airchecks"]},
+    {"id": "upstate", "number": 6, "name": "Upstate Hits", "band": "FM", "freq": "96.5", "kind": "music",
+     "tagline": "Upstate New York airchecks, 1989", "titles": ["Upstate NY Airchecks"]},
+    {"id": "country", "number": 7, "name": "Country Express", "band": "FM", "freq": "98.1", "kind": "music",
+     "tagline": "Country music & the Louisiana Hayride", "titles": ["USA Country Express", "Louisiana Hayride", "Matt Monro"]},
+    {"id": "concert", "number": 8, "name": "Concert Hall", "band": "FM", "freq": "102.5", "kind": "music",
+     "tagline": "Symphony & new music from listener radio", "titles": ["Boston Symphony", "KPFA", "KPFK", "Compact Classics", "KOOP", "KZSU"]},
+    {"id": "nostalgia", "number": 9, "name": "Golden Days", "band": "FM", "freq": "105.9", "kind": "music",
+     "tagline": "Nostalgia DJs spin the golden age", "titles": ["Bud Carey", "Golden Days of Radio", "Same Time, Same Station",
+                                                              "Glowing Dial", "When Radio Was", "Radio Classics", "Sunday Matinee"]},
+    # ---- talk (AM)
+    {"id": "wnbc", "number": 10, "name": "WNBC 66", "band": "AM", "freq": "660", "kind": "talk",
+     "tagline": "Morning radio from New York", "titles": ["WNBC", "The Joy Boys", "Steve Allen Show", "Harvey Brinkle"]},
+    {"id": "mutual", "number": 11, "name": "Mutual Theater", "band": "AM", "freq": "710", "kind": "talk",
+     "tagline": "Mutual Radio Theater, 1980", "titles": ["Mutual Radio Theater"]},
+    {"id": "artbell", "number": 12, "name": "Art Bell", "band": "AM", "freq": "720", "kind": "talk",
+     "tagline": "Late-night talk from the high desert", "titles": ["Art Bell"]},
+    {"id": "harvey", "number": 13, "name": "Paul Harvey", "band": "AM", "freq": "890", "kind": "talk",
+     "tagline": "News, and the rest of the story", "titles": ["Paul Harvey"], "minLength": 60},
+    {"id": "interviews", "number": 14, "name": "Talk Back", "band": "AM", "freq": "950", "kind": "talk",
+     "tagline": "Interviews with radio's legends", "titles": ["Chuck Schaden Interviews", "Dave Siegel Interviews",
+                                                             "John Dunning Interviews", "Bob Elson Interviews", "The American Showmen"]},
+    {"id": "news", "number": 15, "name": "Newsline", "band": "AM", "freq": "1010", "kind": "talk",
+     "tagline": "Speeches & headlines of the 80s", "titles": ["Ronald Reagan", "Historical News Radio", "History",
+                                                              "All Things Considered", "Border Radio"]},
+    {"id": "bradbury", "number": 16, "name": "Bradbury Hour", "band": "AM", "freq": "1150", "kind": "talk",
+     "tagline": "Ray Bradbury on the radio", "titles": ["Ray Bradbury", "Bradbury Thirteen"]},
+    {"id": "comedy", "number": 17, "name": "Laugh Line", "band": "AM", "freq": "1210", "kind": "talk",
+     "tagline": "Bob & Ray, Dr. Science & BBC comedy", "titles": ["Ask Dr. Science", "In a Nutshell", "Bob and Ray", "Bob & Ray",
+                                                                 "BBC Radio Comedy", "Mel Blanc Show", "Funny You Should Ask"], "minLength": 60},
+    {"id": "mystery", "number": 18, "name": "Night Shadows", "band": "AM", "freq": "1340", "kind": "talk",
+     "tagline": "Mystery & horror after midnight", "titles": ["Cape Cod Radio Mystery Theater", "Midnight", "Chet Chetter",
+                                                              "Haunting Tales", "Black Museum", "Hayward Sanitarium", "BBC Radio horror"]},
+    {"id": "scifi", "number": 19, "name": "Deep Space", "band": "AM", "freq": "1440", "kind": "talk",
+     "tagline": "Science-fiction radio drama", "titles": ["A Canticle for Liebowitz", "Seeing Ear Theater", "Sci-Fi Radio",
+                                                         "Blake's 7", "Doctor Who", "War Of The Worlds", "Moon Over Morocco"]},
+    {"id": "sports", "number": 20, "name": "Sports Desk", "band": "AM", "freq": "1500", "kind": "talk",
+     "tagline": "Big games & the Kentucky Derby", "titles": ["Horse Racing", "Football Games"], "minLength": 60},
+]
+
+
+def is_live(ch):
+    """A live-stream station (source "stream"): the Roku plays the broadcaster's own stream directly, so there
+    is no Internet Archive line-up, no CDN relay and nothing recorded. Kept in db.json only (personal use)."""
+    return bool(ch) and ch.get("source") == "stream" and bool(ch.get("streamUrl"))
+
+
+def default_config(channels=None):
+    return {"channels": [dict(c, enabled=True, pin=[], exclude=[]) for c in (channels or DEFAULT_CHANNELS)]}
 
 
 def _parse_length(v):
@@ -93,8 +199,17 @@ def _clean_title(name, item_title):
     return base if len(base) > 3 else item_title
 
 
+def _tidy(t):
+    """'Diggnation--0003--2005-07-15--small' -> 'Diggnation 0003 2005-07-15'; leaves real titles alone."""
+    t = re.sub(r"--(small|large|hd\d+p\d*|sd|h264.*)$", "", str(t), flags=re.I)
+    return re.sub(r"\s*--\s*", " · ", t).strip() or str(t)
+
+
 class FastEngine:
-    def __init__(self, db, https_get, cache_path):
+    def __init__(self, db, https_get, cache_path, key="fast", defaults=None, live_key=None):
+        self.key = key
+        self.live_key = live_key      # Radio: live-stream stations kept apart in db.data[live_key]["stations"]
+        self.defaults = defaults or DEFAULT_CHANNELS
         self.db = db
         self.https_get = https_get
         self.cache_path = cache_path
@@ -112,8 +227,14 @@ class FastEngine:
 
     # ------------------------------------------------------------------ config
     def channels(self):
-        cfg = self.db.data.setdefault("fast", default_config())
-        return sorted([c for c in cfg["channels"] if c.get("enabled", True)], key=lambda c: c.get("number", 99))
+        """Live stations first (their own list, personal use), then the archive stations."""
+        cfg = self.db.data.setdefault(self.key, default_config(self.defaults))
+        out = sorted([c for c in cfg["channels"] if c.get("enabled", True) and not is_live(c)], key=lambda c: c.get("number", 99))
+        if self.live_key:
+            live = self.db.data.setdefault(self.live_key, {"stations": []})["stations"]
+            live = [dict(c, source="stream") for c in live if c.get("enabled", True) and c.get("streamUrl")]
+            out = sorted(live, key=lambda c: c.get("number", 99)) + out
+        return out
 
     def channel(self, cid):
         return next((c for c in self.channels() if c["id"] == cid), None)
@@ -124,8 +245,19 @@ class FastEngine:
             return json.loads(r.read().decode("utf-8", "replace"))
 
     def _query(self, ch):
+        if ch.get("recordings"):
+            return "recordings:" + ",".join(ch["recordings"])
+        if ch.get("titles"):
+            names = " OR ".join('title:("' + t.replace('"', '') + '")' for t in ch["titles"])
+            return f"collection:oldtimeradio AND {RADIO_YEARS} AND ({names})"
         cols = " OR ".join(f"collection:{c}" for c in ch.get("collections") or ["classic_tv"])
-        q = f"({cols}) AND mediatype:movies AND {LICENSE_FILTER}"
+        lic = {"cc": " AND " + LICENSE_CC_ANY, "collection": ""}.get(ch.get("licence"), " AND " + LICENSE_FILTER)
+        q = f"({cols}) AND mediatype:movies{lic}"
+        if ch.get("years"):
+            lo, hi = ch["years"]
+            q += f" AND (date:[{lo}-01-01 TO {hi}-12-31] OR year:[{lo} TO {hi}])"
+        if ch.get("excludePrefix"):
+            q += f" AND NOT identifier:{ch['excludePrefix']}*"     # e.g. Arabic-subtitled duplicates
         if ch.get("query"):
             q += f" AND ({ch['query']})"
         return q
@@ -145,8 +277,14 @@ class FastEngine:
         lic = md.get("licenseurl", "")
         if isinstance(lic, list):
             lic = lic[0] if lic else ""
-        if ("publicdomain" not in lic and "creativecommons" not in lic) or "-nc" in lic:
-            return []                                         # double-check the licence on the item itself
+        mode = ch.get("licence")
+        if mode == "cc":
+            if "publicdomain" not in lic and "creativecommons" not in lic:
+                return []                                     # double-check the licence on the item itself
+        elif mode != "collection" and (("publicdomain" not in lic and "creativecommons" not in lic) or "-nc" in lic):
+            return []
+        if not lic and mode == "collection":
+            lic = "Internet Archive collection (stream only)"
         item_title = md.get("title") if isinstance(md.get("title"), str) else ident
         files = [f for f in meta.get("files", []) if f.get("name", "").lower().endswith(".mp4")]
         # group derivatives of the same source, keep the best format
@@ -157,13 +295,23 @@ class FastEngine:
             if key not in best or rank < best[key][0]:
                 best[key] = (rank, f)
         out = []
+        # Nexus TV: one episode per item -> the item title is the episode name, the guide shows "Series · year"
+        series = ch.get("series")
+        year = str(md.get("date") or md.get("year") or "")[:4]
+        single = len([1 for r, _ in best.values() if r != 99]) == 1
         for rank, f in best.values():
             length = _parse_length(f.get("length"))
             if rank == 99 or not (ch.get("minLength", 300) <= length <= ch.get("maxLength", 7200)):
                 continue
+            title = f.get("title") or _clean_title(f["name"], item_title)
+            show = item_title
+            if series:
+                if single:
+                    title = item_title
+                show = series + (f" · {year}" if year.isdigit() else "")
             out.append({
-                "title": (f.get("title") or _clean_title(f["name"], item_title))[:90],
-                "show": item_title[:90],
+                "title": _tidy(title)[:90],
+                "show": show[:90],
                 "duration": round(length, 1),
                 "url": f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(f['name'])}",
                 "item": ident,
@@ -173,7 +321,37 @@ class FastEngine:
         out.sort(key=lambda p: p["title"])
         return out
 
+    def _resolve_recording(self, ident, ch):
+        """One TV News Archive recording -> consecutive 30-minute blocks of the same public MP4."""
+        meta = self._get_json(f"https://archive.org/metadata/{urllib.parse.quote(ident)}")
+        md = meta.get("metadata", {})
+        files = [f for f in meta.get("files", []) if f.get("name", "").lower().endswith(".mp4") and not f.get("private")]
+        if not files:
+            return []                                         # recording is no longer public
+        f = files[0]
+        length = _parse_length(f.get("length"))
+        if length < 60:
+            return []
+        when = ""
+        m = re.search(r":\s*([A-Z][a-z]{2})[a-z]* (\d+), (\d{4})", md.get("title", "") if isinstance(md.get("title"), str) else "")
+        if m:
+            when = f"Recorded {m.group(2)} {m.group(1)} {m.group(3)}"
+        n = max(1, int(round(length / WORLDTV_PART)))
+        part = length / n
+        url = f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(f['name'])}"
+        out = []
+        for k in range(n):
+            title = ch.get("show") or ch["name"]
+            if n > 1:
+                title += f" {k + 1}/{n}"
+            out.append({"title": title[:90], "show": when or ch["name"], "duration": round(part, 1),
+                        "seek": round(k * part, 1), "fileDuration": round(length, 1), "url": url, "item": ident,
+                        "license": "Internet Archive TV News Archive (stream only)", "format": f.get("format", "")})
+        return out
+
     def build_pool(self, ch, force=False):
+        if is_live(ch):
+            return
         cid = ch["id"]
         with self.lock:
             cached = self.pools.get(cid)
@@ -182,6 +360,22 @@ class FastEngine:
                 return
             self.building.add(cid)
         try:
+            if ch.get("recordings"):
+                programs = []
+                for ident in ch["recordings"]:
+                    try:
+                        programs.extend(self._resolve_recording(ident, ch))
+                    except Exception as e:  # noqa: BLE001
+                        print(f"[{self.key}] {cid} {ident}: {e}")
+                with self.lock:
+                    self.pools[cid] = {"fetched": time.time(), "query": self._query(ch), "programs": programs}
+                    if programs:
+                        self.errors.pop(cid, None)
+                    else:
+                        self.errors[cid] = "recording not available"
+                    self._schedules = {k: v for k, v in self._schedules.items() if not k.startswith(cid + "|")}
+                    self._save()
+                return
             docs = self._search(ch)
             rng = random.Random(f"{cid}-{datetime.now():%Y-%W}")
             pins = [d for d in docs if d["identifier"] in set(ch.get("pin") or [])]
@@ -202,13 +396,52 @@ class FastEngine:
                 self._save()
         except Exception as e:  # noqa: BLE001
             self.errors[cid] = str(e)
-            print(f"[fast] {cid}: {e}")
+            print(f"[{self.key}] {cid}: {e}")
         finally:
             with self.lock:
                 self.building.discard(cid)
 
+    def _resolve_audio(self, ident, ch):
+        """MP3 programmes of one Old Time Radio item (some items hold several parts)."""
+        meta = self._get_json(f"https://archive.org/metadata/{urllib.parse.quote(ident)}")
+        md = meta.get("metadata", {})
+        raw = md.get("title") or ident
+        raw = raw[0] if isinstance(raw, list) else str(raw)
+        date = str(md.get("date") or "")[:10]
+        show, title = ch["name"], raw
+        m = re.match(r"(.+?) ((19[89]\d)-\d\d-\d\d)\s*(.*)", raw)
+        if m:
+            show, date, title = m.group(1), m.group(2), (m.group(4) or m.group(1))
+        lic = md.get("licenseurl", "")
+        lic = (lic[0] if lic else "") if isinstance(lic, list) else lic
+        files = [f for f in meta.get("files", []) if f.get("format") in ("VBR MP3", "MP3", "128Kbps MP3", "64Kbps MP3")
+                 and not f.get("private")]
+        best = {}
+        for f in files:                                   # one MP3 per source recording
+            key = re.sub(r"(_vbr|_64kb|_128kb)?\.mp3$", "", f["name"], flags=re.I).lower()
+            if key not in best or f.get("format") == "VBR MP3":
+                best[key] = f
+        parts = sorted(best.values(), key=lambda f: f["name"])
+        out = []
+        for k, f in enumerate(parts):
+            length = _parse_length(f.get("length"))
+            if not (ch.get("minLength", 240) <= length <= ch.get("maxLength", 4 * 3600)):
+                continue
+            t = title if len(parts) == 1 else f"{title} · Part {k + 1}"
+            out.append({"title": t[:90], "show": show[:60], "date": date, "duration": round(length, 1),
+                        "url": f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(f['name'])}",
+                        "item": ident, "license": lic, "format": "mp3"})
+        return out
+
+    def allowed(self, url):
+        """Only stream URLs that belong to a built pool (used by the CDN audio relay)."""
+        with self.lock:
+            return any(p["url"] == url for pool in self.pools.values() for p in pool.get("programs") or [])
+
     def _safe_resolve(self, ident, ch):
         try:
+            if ch.get("titles"):
+                return self._resolve_audio(ident, ch)
             return self._resolve_item(ident, ch)
         except Exception:  # noqa: BLE001
             return []
@@ -248,10 +481,14 @@ class FastEngine:
         end = start + 86400
         rng = random.Random(key)
         out, t, order = [], start, []
+        ch = self.channel(cid) or {}
         while t < end:
             if not order:
                 order = pool[:]
-                rng.shuffle(order)
+                if ch.get("recordings"):
+                    order.reverse()                         # recordings play their parts in order, on a loop
+                else:
+                    rng.shuffle(order)
             p = order.pop()
             out.append(dict(p, start=int(t), end=int(min(t + p["duration"], end))))   # last show is cut at midnight
             t += p["duration"]
@@ -261,7 +498,18 @@ class FastEngine:
                 self._schedules.pop(next(iter(self._schedules)))
         return out
 
+    def live_programme(self, ch, t0, t1, title="", show=""):
+        """One open-ended block for a live station, aligned to the half hour so guides draw it cleanly."""
+        start = int(t0 - t0 % 1800)
+        end = int(t1 - t1 % 1800 + 1800)
+        return {"title": title or ch.get("tagline") or "Live", "show": show or ch["name"], "start": start, "end": end,
+                "duration": end - start, "url": ch["streamUrl"], "item": "", "license": "live broadcast",
+                "format": "mp3", "live": True}
+
     def programmes_between(self, cid, t0, t1):
+        ch = self.channel(cid)
+        if is_live(ch):
+            return [self.live_programme(ch, t0, t1)]
         days = {datetime.fromtimestamp(t0).date(), datetime.fromtimestamp(t1).date(),
                 (datetime.fromtimestamp(t0) - timedelta(days=1)).date()}
         progs = []
@@ -285,6 +533,8 @@ class FastEngine:
         return cur, nxt
 
     def status(self, cid):
+        if is_live(self.channel(cid)):
+            return {"programs": 1, "fetched": 0, "building": False, "error": "", "live": True}
         pool = (self.pools.get(cid) or {})
         return {"programs": len(pool.get("programs") or []), "fetched": int(pool.get("fetched") or 0),
                 "building": cid in self.building, "error": self.errors.get(cid, "")}

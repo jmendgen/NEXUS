@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NEXUS Radio: twenty 1980s / 1990s stations (Internet Archive "Old Time Radio") on a receiver
+     inspired by 1970s Braun design: warm off-white body, perforated grille, a black glass LED display
+     with 7-segment frequency digits, a two-band tuning scale with an orange needle and round preset keys. -->
+<component name="RadioView" extends="Group">
+  <interface>
+    <field id="selected" type="assocarray" alwaysNotify="true"/>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="RadioView.brs"/>
+  <children>
+    <Rectangle translation="[40,44]" width="36" height="4" color="0xE8611AFF"/>
+    <Label id="head" translation="[40,56]" width="500" color="0xE8DFCFFF" text="Radio"/>
+    <Label id="sub" translation="[40,104]" width="640" color="0xA39883FF" text="20 STATIONS  ·  1980s &amp; 1990s  ·  INTERNET ARCHIVE OLD TIME RADIO"/>
+    <Label id="hint" translation="[584,66]" width="400" horizAlign="right" color="0x6F6657FF" text=""/>
+
+    <Group id="radio" translation="[40,146]">
+      <Poster uri="pkg:/images/radio-body.png" width="944" height="548"/>
+      <Poster translation="[28,28]" uri="pkg:/images/radio-grille.png" width="320" height="332"/>
+      <Label id="brand" translation="[28,364]" width="320" horizAlign="left" color="0x8C867BFF" text="NEXUS  RT 90"/>
+
+      <!-- LED display -->
+      <Group id="glass" translation="[364,28]">
+        <Poster uri="pkg:/images/radio-glass.png" width="552" height="196"/>
+        <Label id="dLogo" translation="[24,14]" width="200" color="0xFF6A1A66" text="NEXUS RADIO"/>
+        <Group id="clock" translation="[430,12]"/>
+        <Label id="dCh" translation="[24,50]" width="80" color="0xFF6A1A99" text="CH"/>
+        <Group id="chDigits" translation="[22,72]"/>
+        <Label id="dBand" translation="[118,68]" width="120" color="0xFF6A1AFF"/>
+        <Label id="dKind" translation="[118,104]" width="140" color="0xFF6A1A99"/>
+        <Group id="freq" translation="[252,46]"/>
+        <Label id="dUnit" translation="[440,136]" width="88" horizAlign="right" color="0xFF6A1A99"/>
+        <Label id="dName" translation="[24,146]" width="370" maxLines="1" color="0xFF6A1AFF"/>
+        <!-- programme line: scrolls right to left in a loop when it's wider than the display (see setProg) -->
+        <Group id="progClip" translation="[24,170]" clippingRect="[0,0,370,24]">
+          <Group id="progRow">
+            <Label id="dProg" color="0xFF6A1AAA"/>
+            <Label id="dProg2" color="0xFF6A1AAA" visible="false"/>
+          </Group>
+        </Group>
+        <Group id="meter" translation="[400,150]"/>
+      </Group>
+
+      <!-- tuning scale -->
+      <Group id="scale" translation="[364,240]">
+        <Poster uri="pkg:/images/radio-scale.png" width="552" height="120"/>
+        <Group id="needle">
+          <Rectangle translation="[-1,4]" width="3" height="112" color="0xE8611AFF"/>
+          <Rectangle id="needleMark" translation="[-5,46]" width="11" height="4" color="0xE8611AFF"/>
+        </Group>
+      </Group>
+
+      <!-- preset keys -->
+      <Group id="keys" translation="[48,388]"/>
+    </Group>
+
+    <Label id="status" translation="[40,420]" width="944" horizAlign="center" wrap="true" color="0xA39883FF" visible="false"/>
+    <Audio id="audio"/>
+    <Animation id="needleAnim" duration="0.35" easeFunction="outCubic" repeat="false">
+      <Vector2DFieldInterpolator id="needleInterp" key="[0.0, 1.0]" fieldToInterp="needle.translation"/>
+    </Animation>
+    <Animation id="progAnim" duration="10" easeFunction="linear" repeat="true">
+      <Vector2DFieldInterpolator id="progInterp" key="[0.0, 1.0]" keyValue="[[0,0],[0,0]]" fieldToInterp="progRow.translation"/>
+    </Animation>
+    <Timer id="progWait" duration="1.5" repeat="false"/>
+    <Timer id="tick" duration="0.12" repeat="true"/>
+    <Timer id="settle" duration="0.6" repeat="false"/>
+    <Timer id="retry" duration="15" repeat="false"/>
+  </children>
+</component>

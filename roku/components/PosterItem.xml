@@ -12,12 +12,18 @@
   <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
   <script type="text/brightscript" uri="PosterItem.brs"/>
   <children>
-    <Rectangle id="frame" translation="[-4,-4]" width="148" height="218" color="0xC8A45CFF" opacity="0"/>
     <Rectangle width="140" height="210" color="0x353029FF"/>
     <Label id="ph" width="140" height="210" horizAlign="center" vertAlign="center" wrap="true" color="0x6F6657FF"/>
-    <Poster id="poster" width="140" height="210" loadDisplayMode="scaleToZoom"/>
+    <Poster id="poster" width="140" height="210" loadWidth="210" loadHeight="315" loadDisplayMode="scaleToZoom"/>
     <Rectangle id="badge" translation="[8,8]" width="44" height="20" color="0xB4553CFF" visible="false"/>
     <Label id="badgeText" translation="[8,8]" width="44" height="20" horizAlign="center" vertAlign="center" color="0xE8DFCFFF" text="LIVE" visible="false"/>
+    <!-- focus frame drawn inside the tile so lists and grids never clip it -->
+    <Group id="frame" opacity="0">
+      <Rectangle width="140" height="4" color="0xC8A45CFF"/>
+      <Rectangle translation="[0,206]" width="140" height="4" color="0xC8A45CFF"/>
+      <Rectangle width="4" height="210" color="0xC8A45CFF"/>
+      <Rectangle translation="[136,0]" width="4" height="210" color="0xC8A45CFF"/>
+    </Group>
     <Label id="title" translation="[0,220]" width="140" height="26" color="0xA39883FF"/>
     <Rectangle id="pbBg" translation="[0,202]" width="140" height="8" color="0x1E1B17FF" visible="false"/>
     <Rectangle id="pb" translation="[0,202]" width="70" height="8" color="0xC8A45CFF" visible="false"/>

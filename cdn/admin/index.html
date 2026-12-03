@@ -46,7 +46,7 @@
   .kpi{background:var(--panel);border:1px solid var(--line);padding:14px 16px;border-left:4px solid var(--ochre)}
   .kpi span{display:block;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)}
   .kpi b{font-size:26px;font-weight:600}
-  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-bottom:16px} @media(max-width:900px){.grid2{grid-template-columns:1fr}}
+  .grid2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;margin-bottom:16px} @media(max-width:900px){.grid2{grid-template-columns:1fr}}
   canvas{width:100%;display:block}
   .prog{font-size:11px;color:var(--ochre);min-width:34px}
   .sub{display:grid;grid-template-columns:1fr 90px 2fr 120px 30px;gap:6px;margin-bottom:6px;align-items:center}
@@ -58,6 +58,33 @@
   .preview{display:flex;gap:12px;margin-top:8px} .preview img{max-height:120px;background:#000}
   video{max-width:100%;max-height:220px;background:#000}
   code{background:var(--bg);padding:2px 6px}
+  .dev{background:var(--panel);border:1px solid var(--line);padding:16px 18px;margin-bottom:14px}
+  .dev header{all:unset;display:flex;flex-wrap:wrap;gap:10px;align-items:baseline;margin-bottom:12px}
+  .dev header b{font-size:17px} .dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--muted)} .dot.on{background:#7fae5a}
+  .mk{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;margin-bottom:12px}
+  .mk div{background:var(--surface);padding:8px 10px;border-left:3px solid var(--blue)} .mk div.bad{border-left-color:var(--red)} .mk div.good{border-left-color:#7fae5a}
+  .mk span{display:block;font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--muted)} .mk b{font-size:16px;font-weight:600} .mk small{display:block;color:var(--muted);font-size:11px}
+  .devcols{display:grid;grid-template-columns:1.2fr 1fr;gap:14px} .devcols table td{padding:4px 6px;font-size:12px} .devcols table th{padding:4px 6px;font-size:10px}
+  .ev{font-size:12px;padding:3px 0;border-bottom:1px solid var(--line)} .ev i{font-style:normal;color:var(--muted);margin-right:8px}
+  .tip{color:#e0a27a;font-size:12px;margin:3px 0}
+  .lab{background:var(--panel);border:1px solid var(--line);border-left:4px solid var(--red);padding:16px 18px;margin-bottom:16px}
+  .labhead{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin-bottom:10px}
+  #labToggle.on{background:var(--red);color:var(--text);border-color:var(--red)}
+  .labrow{display:flex;flex-wrap:wrap;gap:22px} .labcol{width:260px}
+  .labval b{font-size:34px;font-weight:600;margin-right:10px} .lab.off .labval b{color:var(--muted)}
+  #labSlider{width:100%;accent-color:var(--red);margin:6px 0 0;padding:0;border:0;background:none}
+  .ticks{position:relative;height:40px;font-size:10px;color:var(--muted)}
+  .ticks span{position:absolute;white-space:nowrap;border-left:1px solid var(--muted);padding-left:4px;line-height:14px;height:14px}
+  .ticks span.scale{top:0}
+  .ticks span.lvl{top:20px;color:var(--ochre);border-color:var(--ochre);font-weight:600}
+  .ticks span.lvl.typ{opacity:.55;font-style:italic}
+  .presets{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0} .presets .btn{padding:5px 10px;font-size:11px}
+  .stair{display:grid;grid-template-columns:1fr 1fr;gap:0 10px} .stair label{margin-top:6px} .stair input{padding:5px 8px}
+  #labLive div{display:flex;justify-content:space-between;border-bottom:1px solid var(--line);padding:4px 0;font-size:13px} #labLive span{color:var(--muted)}
+  .legend{font-size:11px;color:var(--muted)}
+  .acrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:5px 0} .acrow b{min-width:118px}
+  .acbtns{margin-left:auto;display:flex;gap:6px} .acrow .btn{padding:4px 12px;font-size:11px}
+  #acToggle.on{background:#7fae5a;color:#1e1b17;border-color:#7fae5a} #acToggle.off{background:var(--red);color:var(--text);border-color:var(--red)} .legend em{font-style:normal;display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px 0 10px}
   .hidden{display:none}
 </style>
 </head>
@@ -70,7 +97,9 @@
     <button data-tab="ads">Ads</button>
     <button data-tab="rules">Ad Rules</button>
     <button data-tab="live">Live</button>
-    <button data-tab="retro">Retro TV</button>
+    <button data-tab="trailers">Trailer+</button>
+    <button data-tab="nexustv">Nexus TV</button>
+    <button data-tab="radio">Radio</button>
     <button data-tab="media">Media</button>
     <button data-tab="stats">Stats</button>
     <button data-tab="monitor">Monitor</button>
@@ -83,7 +112,9 @@
 <section id="tab-titles" class="grid">
   <div class="card">
     <h2>Catalog</h2>
-    <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="newTitle()">+ New title</button></div>
+    <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="newTitle()">+ New title</button>
+      <button class="btn ghost" id="imdbBtn" onclick="updateImdb()" title="Read every title's rating from IMDb's daily ratings file">Update IMDb ratings</button></div>
+    <div id="imdbOut" class="muted" style="margin:-4px 0 12px;font-size:12px"></div>
     <div class="list" id="titleList"></div>
   </div>
   <div class="card" id="titleForm">
@@ -97,7 +128,8 @@
     </div>
     <div class="row">
       <div><label>Age rating</label><input id="t_rating" placeholder="PG-13"></div>
-      <div><label>Score</label><input id="t_imdb" placeholder="7.5"></div>
+      <div><label>IMDb rating</label><input id="t_imdb" placeholder="7.5"></div>
+      <div><label>IMDb id</label><input id="t_imdbId" placeholder="tt0083658" title="Set this if the automatic match picked the wrong title"></div>
       <div><label>Popularity (0-100)</label><input id="t_popularity" type="number"></div>
       <div><label>Resolution</label><input id="t_resolution" placeholder="1080p"></div>
       <div><label>Language</label><input id="t_language"></div>
@@ -162,23 +194,35 @@
 
 <!-- ADS -->
 <section id="tab-ads" class="grid hidden">
-  <div class="card">
+  <div class="card" style="grid-column:1/-1">
     <h2>Ad library</h2>
-    <p class="muted">Upload short MP4 or MKV clips (≈10 s, H.264/AAC, up to 1080p). Duration is detected automatically.</p>
-    <label>Upload new ad</label>
-    <input type="file" accept="video/mp4,video/*,.mkv,.webm,.m4v,.mov" id="adFile">
-    <div class="row"><div><label>Name</label><input id="newAdName"></div><div><label>Advertiser</label><input id="newAdAdv"></div></div>
-    <div class="bar"><button class="btn" onclick="uploadAd()">Upload ad</button><span id="adUpStatus" class="muted"></span></div>
+    <p class="muted">Upload MP4 or MKV clips (H.264/AAC, up to 1080p). Duration is detected automatically.</p>
+    <div class="row" style="align-items:end;grid-template-columns:minmax(220px,2fr) 1fr 1fr auto">
+      <div><label>Upload new ad</label><input type="file" accept="video/mp4,video/*,.mkv,.webm,.m4v,.mov" id="adFile"></div>
+      <div><label>Name</label><input id="newAdName"></div>
+      <div><label>Advertiser</label><input id="newAdAdv"></div>
+      <div><button class="btn" onclick="uploadAd()">Upload ad</button></div>
+    </div>
+    <div id="adUpStatus" class="muted" style="min-height:18px;margin:4px 0 14px"></div>
+    <h2 style="margin-top:8px">Ads in rotation</h2>
+    <table><thead><tr><th>Preview</th><th>Name / advertiser</th><th>Duration</th><th>Weight</th><th>Enabled</th><th>Impr.</th><th title="Share of skippable impressions the viewer skipped">Skipped</th><th title="How much of the skippable part viewers watched: 0% = skipped at once, 100% = watched to the end">Engagement</th><th></th></tr></thead><tbody id="adRows"></tbody></table>
+    <p class="muted" style="margin-top:8px">Targeting is used when <b>Rotation</b> on the Rules tab is <b>smart</b>: hard rules first (campaign dates, audience rating, excluded genres, daily cap per viewer, one competitor per break), then a score for how well the ad fits the title.</p>
   </div>
-  <div class="card">
-    <h2>Ads in rotation</h2>
-    <table><thead><tr><th>Preview</th><th>Name / advertiser</th><th>Duration</th><th>Weight</th><th>Enabled</th><th>Impr.</th><th></th></tr></thead><tbody id="adRows"></tbody></table>
+  <div class="card" style="grid-column:1/-1">
+    <h2>Why this ad?</h2>
+    <p class="muted">Preview the smart picker for one title and viewer: which ads are allowed, why others are blocked, and each ad's chance in the draw.</p>
+    <div class="row">
+      <div><label>Title</label><select id="axTitle" onchange="explainAds()"></select></div>
+      <div><label>Viewer</label><select id="axViewer" onchange="explainAds()"></select></div>
+    </div>
+    <div id="axNote" class="muted" style="margin:8px 0"></div>
+    <table><thead><tr><th>Ad</th><th>Chance</th><th>Score</th><th>Genre fit</th><th>Tone</th><th>Pacing</th><th>Seen today</th><th>Blocked because</th></tr></thead><tbody id="axRows"></tbody></table>
   </div>
 </section>
 
 <!-- RULES -->
 <section id="tab-rules" class="hidden">
-  <div class="card" style="max-width:760px">
+  <div class="card">
     <h2>Global ad rules</h2>
     <p class="muted">The CDN decides which ads to show <b>each time a title starts</b> (dynamic ad insertion). The app plays the pre-roll pod first, then switches to an ad pod when playback reaches each mid-roll point, and then resumes the title. Titles set to “Custom” override these rules.</p>
     <div class="row">
@@ -190,10 +234,10 @@
       <div><label>Mid-roll every (seconds)</label><input id="s_midrollInterval" type="number"></div>
       <div><label>Ads per pre-roll</label><input id="s_prerollPodSize" type="number" min="0" max="5"></div>
       <div><label>Ads per mid-roll</label><input id="s_podSize" type="number" min="1" max="5"></div>
-      <div><label>Rotation</label><select id="s_rotation"><option>round-robin</option><option>weighted</option><option>random</option></select></div>
+      <div><label>Rotation</label><select id="s_rotation"><option>round-robin</option><option>weighted</option><option>random</option><option value="smart">smart (targeting + context)</option></select></div>
     </div>
     <div class="row">
-      <div><label>Ad format</label><select id="s_adFormat"><option value="break">Full-screen ad break (pauses the title)</option><option value="pip">Picture-in-picture (title keeps playing)</option></select></div>
+      <div><label>Ad format</label><select id="s_adFormat"><option value="break">Full-screen ad break (pauses the title)</option><option value="pip">Picture-in-picture (title keeps playing)</option><option value="both">Both: full-screen pre-roll, mid-rolls alternate PIP and full-screen</option></select></div>
       <div><label>PIP size (% of screen area)</label><input id="s_pipSize" type="number" min="10" max="50"></div>
     </div>
     <p class="muted" style="margin-top:6px">Picture-in-picture: the title stays full-screen with its sound, and the ad plays <b>silently</b> in the lower-right corner until its time runs out. Roku players have a single video decoder, so PIP ads are shown as a 10 fps flip-book that NEXUS makes from each ad automatically.</p>
@@ -213,6 +257,22 @@
     <div class="bar"><button class="btn" onclick="saveLive()">Save channels</button></div>
   </div>
   <div class="card">
+    <h2>Kick chat</h2>
+    <p class="muted">Shows a Kick channel's chat beside the stream on the TV (read-only; press <b>✱</b> on the remote to hide or show it).
+      It uses Kick's official developer API: create an app at <b>kick.com/settings/developer</b>, tick the <b>events:subscribe</b> scope,
+      turn on <b>Enable Webhooks</b> and set the webhook URL to your public tunnel address followed by <code>/kick/webhook</code>.
+      The tunnel (Cloudflare Tunnel, ngrok…) must point at <b>this Mac's port <span id="kc_portTxt">8789</span> only</b>: that port answers
+      nothing but signed Kick webhooks, so the admin and media stay private. The client secret can only be changed from this Mac and is never shown again.</p>
+    <div class="row">
+      <div><label>Client ID</label><input id="kc_clientId" autocomplete="off"></div>
+      <div><label>Client secret</label><input id="kc_clientSecret" type="password" autocomplete="new-password" placeholder="leave blank to keep"></div>
+      <div><label>Webhook port</label><input id="kc_webhookPort" type="number" placeholder="8789"></div>
+      <div><label>Public webhook URL (note only)</label><input id="kc_publicUrl" placeholder="https://….trycloudflare.com/kick/webhook"></div>
+    </div>
+    <div class="bar"><button class="btn" onclick="saveKick()">Save</button><button class="btn ghost" onclick="testKick()">Test credentials</button></div>
+    <div id="kc_status" class="muted" style="margin-top:8px"></div>
+  </div>
+  <div class="card">
     <h2>YouTube Live</h2>
     <p class="muted">Shortcuts shown in a row under the Kick channels. NEXUS doesn't play or relay YouTube: choosing one makes the CDN
       tell the Roku (ECP on port 8060) to open the official <b>YouTube app</b> on that video. The Roku needs the YouTube app installed and
@@ -222,14 +282,50 @@
   </div>
 </section>
 
-<!-- RETRO TV -->
-<section id="tab-retro" class="hidden">
+<!-- TRAILER+ (replaced Retro TV in the app) -->
+<section id="tab-trailers" class="hidden">
   <div class="card">
-    <h2>Retro TV channels (FAST)</h2>
-    <p class="muted">Each channel searches the <b>Internet Archive</b> for public-domain or Creative Commons video (NonCommercial licences are excluded, because these channels carry ads). It picks a pool of programmes, cached for a week, and builds a fresh 24-hour line-up every day. Viewers join each programme in progress, and your ad rules add a pre-roll on tune-in and a break between programmes.
-      <br><b>Search terms</b> use Internet Archive query syntax. <b>Pin</b> or <b>exclude</b> items by their archive.org identifier, the part after <code>archive.org/details/</code>.</p>
-    <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="saveRetro()">Save channels</button><button class="btn ghost" onclick="refreshRetro()">Rebuild all line-ups</button><span class="muted" id="retroMsg"></span></div>
-    <div id="retroRows"></div>
+    <h2>Trailer+</h2>
+    <p class="muted">A guide of movie trailers. Channels 1–12 list <b>current trailers from KinoCheck</b> (free, no key). NEXUS never plays or stores these: on the TV, OK opens the trailer in the <b>YouTube app</b>. Each slot is as long as the trailer. The last two channels play <b>public-domain classic trailers</b> from the Internet Archive inside NEXUS, and only those can carry ads.
+      <br>Nothing updates on its own. <b>Fetch trailers</b> replaces the whole list (current and classic). <b>For You</b> follows the genres each viewer opens most (classic trailers count once half has been watched).
+      <br><b>World Cinema &amp; Arthouse</b> tags come from <a href="https://www.wikidata.org/">Wikidata</a> (CC0). The <b>synopsis</b> under each trailer on the TV is the start of the film's
+      <a href="https://en.wikipedia.org/">Wikipedia</a> article, used under <a href="https://creativecommons.org/licenses/by-sa/4.0/">CC BY-SA 4.0</a> (credited here, not on the TV).</p>
+    <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="fetchTrailers()">Fetch trailers</button><button class="btn ghost" onclick="saveGuide('trailers')">Save channels</button>
+      <span id="trlSummary" class="muted"></span></div>
+    <div id="trlStats"></div>
+    <div id="trailersRows"></div>
+  </div>
+</section>
+
+<section id="tab-nexustv" class="hidden">
+  <div class="card">
+    <h2>Nexus TV channels (computers &amp; tech)</h2>
+    <p class="muted">Each channel plays an <b>Internet Archive</b> collection of computer and tech shows in a 24-hour line-up. Many of these shows are licensed <b>Creative Commons NonCommercial</b>, so ads only run around programmes whose licence allows commercial use (public domain, or CC without NC). Everything else stays ad-free. Each channel shows how many programmes in its pool may carry ads.
+      <br><b>Licence</b>: <i>cc</i> accepts any Creative Commons licence, <i>collection</i> trusts the collection's own terms, and <i>open</i> excludes NonCommercial items, so every programme may carry ads.</p>
+    <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="saveGuide('nexustv')">Save channels</button><button class="btn ghost" onclick="refreshGuide('nexustv')">Rebuild all line-ups</button></div>
+    <div id="nexustvRows"></div>
+  </div>
+</section>
+
+<section id="tab-radio" class="hidden">
+  <div class="card">
+    <h2>Live radio stations (personal use)</h2>
+    <p class="muted">Real stations streaming live. They sit on the <b>first preset keys</b>, before the Internet Archive stations.
+      A Roku plays the broadcaster's stream directly; the CDN doesn't relay or record it (only the simulator, which can't play an
+      endless stream, gets it in short pieces through the CDN). Most stations license their stream for their own site and apps only,
+      so these stay in <code>db.json</code> (git-ignored) and never go into the public repo. The optional <b>now-playing URL</b>
+      is a JSON feed (<code>nowPlaying.record.title/composer</code> or <code>title/artist</code>), or <code>icy</code> to read the song title
+      many streams carry inside the audio; it's shown on the receiver's display.</p>
+    <div id="liveRadioRows"></div>
+    <div class="bar"><button class="btn ghost" onclick="addLiveRadio()">Add station</button><button class="btn" onclick="saveLiveRadio()">Save live stations</button></div>
+  </div>
+  <div class="card">
+    <h2>Internet Archive stations</h2>
+    <p class="muted">Each station is built from old-time radio and airchecks on the <b>Internet Archive</b>, by programme <b>titles</b> (or recording identifiers). It is cached for a week and played as a 24-hour line-up. Radio carries no ads.
+      Channel numbers follow the preset keys: the archive stations come straight after the live stations, and the CDN numbers them when you save.</p>
+    <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="saveGuide('radio')">Save stations</button><button class="btn ghost" onclick="refreshGuide('radio')">Rebuild all line-ups</button></div>
+    <div id="radioRows"></div>
+    <p class="muted" id="radioHidden"></p>
   </div>
 </section>
 
@@ -247,6 +343,48 @@
 
 <!-- MONITOR (live) -->
 <section id="tab-monitor" class="hidden">
+  <div class="lab">
+    <div class="labhead">
+      <h2 style="margin:0">Network lab · bandwidth limit</h2>
+      <button id="labToggle" class="btn ghost" onclick="labSet({enabled: !LAB.enabled})">Off</button>
+      <select id="labTarget" style="width:auto;min-width:220px" onchange="labSet({target: this.value})"></select>
+      <span class="muted" id="labState"></span>
+    </div>
+    <div class="labrow">
+      <div style="flex:1;min-width:320px">
+        <div class="labval"><b id="labVal">–</b><span class="muted" id="labSub"></span></div>
+        <input id="labSlider" type="range" min="0" max="1000" value="600" oninput="labSlide(this.value)">
+        <div id="labTicks" class="ticks"></div>
+        <div class="presets">
+          <button class="btn ghost" onclick="labPreset(30000)">Good 5 GHz · 30</button>
+          <button class="btn ghost" onclick="labPreset(12000)">Average · 12</button>
+          <button class="btn ghost" onclick="labPreset(6000)">Weak 2.4 GHz · 6</button>
+          <button class="btn ghost" onclick="labPreset(3000)">Far room · 3</button>
+          <button class="btn ghost" onclick="labPreset(1200)">Very poor · 1.2</button>
+        </div>
+        <label>Extra latency per request <span id="labLatVal" class="muted"></span></label>
+        <input id="labLat" type="range" min="0" max="300" step="10" value="0" oninput="$('labLatVal').textContent = this.value + ' ms'" onchange="labSet({latencyMs: +this.value})">
+      </div>
+      <div class="labcol">
+        <h2>Staircase test</h2>
+        <div class="stair">
+          <label>From (Mb/s)<input id="rFrom" type="number" step="0.5" value="20"></label>
+          <label>Down to<input id="rTo" type="number" step="0.1" value="0.8"></label>
+          <label>Step −%<input id="rPct" type="number" value="15"></label>
+          <label>Every (s)<input id="rSec" type="number" value="30"></label>
+        </div>
+        <label style="text-transform:none;letter-spacing:0;font-size:13px"><input id="rUp" type="checkbox" checked style="width:auto"> then climb back up</label>
+        <div style="margin-top:8px"><button class="btn" id="rStart" onclick="labRamp()">Start</button>
+          <button class="btn ghost" onclick="labRamp(true)">Stop</button></div>
+        <p class="muted" id="rState" style="margin:8px 0 0"></p>
+      </div>
+      <div class="labcol" id="labLive"></div>
+    </div>
+    <h2 style="margin-top:14px">Level switches</h2>
+    <table><thead><tr><th>Time</th><th>TV</th><th>Switch</th><th>Limit then</th><th>After limit change</th><th>Wi-Fi speed</th><th>Buffer</th><th>Stalls</th></tr></thead>
+      <tbody id="labLog"><tr><td colspan="8" class="muted">No switches yet. Set a limit while a TV plays an HLS title.</td></tr></tbody></table>
+    <p class="muted" style="margin:8px 0 0">"Fetching" is the player's decision (it starts downloading another level); "Playing" follows when that level reaches the screen. The limit applies to everything the CDN sends that TV (video, audio, ads), shared across its connections; artwork is never limited.</p>
+  </div>
   <div class="kpis">
     <div class="kpi"><span>CDN throughput now</span><b id="kBps">–</b></div>
     <div class="kpi"><span>Active streams</span><b id="kAct">–</b></div>
@@ -255,13 +393,17 @@
     <div class="kpi"><span>Ad impressions (last min)</span><b id="kImp">–</b></div>
   </div>
   <div class="grid2">
-    <div class="card"><h2>Throughput · last 3 minutes</h2><canvas id="cThr" height="180"></canvas></div>
-    <div class="card"><h2>Ad impressions per minute · last 30 minutes</h2><canvas id="cImp" height="180"></canvas></div>
+    <div class="card"><h2>Throughput · last minute</h2><canvas id="cThr" height="90" style="width:100%;height:90px"></canvas></div>
+    <div class="card"><h2>Ad impressions per minute · last 10 minutes</h2><canvas id="cImp" height="90" style="width:100%;height:90px"></canvas></div>
   </div>
   <div class="grid2">
     <div class="card"><h2>Active streams</h2><table><thead><tr><th>Device</th><th>Title</th><th>Type</th><th>Rate</th><th>Sent</th><th>For</th></tr></thead><tbody id="tAct"></tbody></table></div>
     <div class="card"><h2>Bytes served per title</h2><table><tbody id="tTitles"></tbody></table></div>
   </div>
+  <h2 style="margin-top:26px">Device CPU &amp; memory · per TV</h2>
+  <div id="perfDevs"><p class="muted">No NEXUS app is running. Open NEXUS on a Roku; the app sends a heartbeat every 5 seconds and the CDN then reads CPU and memory from the Roku's developer interface every second.</p></div>
+  <h2 style="margin-top:26px">Wi-Fi playback · per TV</h2>
+  <div id="wifiDevs"><p class="muted">No player has reported yet. Start something on a TV; NEXUS players report every 5 seconds.</p></div>
   <p class="muted" style="margin-top:10px">Updates every second. Counts every byte the CDN sends for video, audio, ads and the live relays (artwork excluded). Players fetch in bursts, so a stream stays listed for 12 s after its last request.</p>
 </section>
 
@@ -271,28 +413,48 @@
     <h2>Recommendation agent · MCP</h2>
     <p class="muted">The CDN exposes an MCP server. Connect any MCP client (Claude Code, Claude Desktop…) and ask it to refresh recommendations; it reads each viewer's watch history and the catalogue, then publishes the <b>Recommended for you</b> row shown first on Home (the app picks it up within 20 s).</p>
     <table>
-      <tr><td style="width:160px">Endpoint</td><td><code id="agEndpoint"></code></td></tr>
+      <tr><td style="width:160px">Agent connections</td><td>
+        <button id="acToggle" class="btn ghost" onclick="agentAction(AC.enabled ? 'disable' : 'enable')">…</button>
+        <span id="acState" class="muted" style="margin-left:10px"></span></td></tr>
+      <tr><td>Connect Claude</td><td>
+        <div class="acrow"><b>Claude Desktop</b> <span id="acDesk" class="muted"></span>
+          <span class="acbtns"><button class="btn ghost" id="acDeskAdd" onclick="agentAction('desktop-add')">Connect</button>
+          <button class="btn ghost" id="acDeskDel" onclick="agentAction('desktop-remove')">Remove</button></span></div>
+        <div class="acrow"><b>Claude Code</b> <span id="acCode" class="muted"></span>
+          <span class="acbtns"><button class="btn ghost" id="acCodeAdd" onclick="agentAction('code-add')">Connect</button>
+          <button class="btn ghost" id="acCodeDel" onclick="agentAction('code-remove')">Remove</button></span></div>
+        <div class="acrow"><button class="btn ghost" onclick="agentAction('test')">Test connection</button>
+          <span id="acMsg" class="muted" style="margin-left:10px"></span></div></td></tr>
+      <tr><td>Endpoint</td><td><code id="agEndpoint"></code></td></tr>
       <tr><td>Claude Code</td><td><code id="agCC"></code></td></tr>
       <tr><td>Claude Desktop</td><td><code id="agCD"></code></td></tr>
-      <tr><td>Then ask</td><td><code>Refresh the NEXUS recommendations</code> <span class="muted">(or use the <i>refresh_recommendations</i> prompt)</span></td></tr>
+      <tr><td>Then ask</td><td><code>Refresh the NEXUS recommendations</code> <span class="muted">(or use the <i>refresh_recommendations</i> prompt)</span>
+        <div class="acrow" style="margin-top:6px"><button class="btn" id="arRefresh" onclick="agentAction('run-refresh')">Refresh recommendations now</button>
+          <button class="btn ghost" id="arDaily" onclick="agentAction('run-daily')">Run daily refresh</button>
+          <span class="muted" style="font-size:12px">Runs Claude on this Mac with only the NEXUS tools</span></div>
+        <div id="arState" class="muted" style="white-space:pre-wrap;font-size:12px;margin-top:4px"></div></td></tr>
       <tr><td>Clients seen</td><td id="agClients" class="muted">–</td></tr>
     </table>
   </div>
   <div class="grid2">
     <div class="card"><h2>Viewers &amp; published rows</h2><div id="agViewers"></div></div>
-    <div class="card"><h2>Home announcement &amp; Retro TV picks</h2><div id="agShared"></div></div>
+    <div class="card"><h2>Home announcement &amp; TV picks</h2><div id="agShared"></div></div>
     <div class="card"><h2>Agent activity</h2><table><thead><tr><th>Time</th><th>Client</th><th>Tool</th><th>Arguments</th></tr></thead><tbody id="agLog"></tbody></table></div>
   </div>
 </section>
 
 <!-- STATS -->
 <section id="tab-stats" class="hidden">
-  <div class="card" style="max-width:760px">
+  <div class="grid2" style="align-items:start">
+  <div class="card" style="overflow-x:auto">
     <h2>Delivery stats</h2>
-    <table><thead><tr><th>Ad</th><th>Impressions</th><th>Completes</th><th>Completion</th></tr></thead><tbody id="statAds"></tbody></table>
-    <h2 style="margin-top:24px">Plays by title</h2>
-    <table><tbody id="statPlays"></tbody></table>
+    <table><thead><tr><th>Ad</th><th>Impressions</th><th>Completes</th><th>Completion</th><th>Skips</th><th>Avg skip at</th></tr></thead><tbody id="statAds"></tbody></table>
     <div class="bar"><button class="btn ghost" onclick="resetStats()">Reset stats</button></div>
+  </div>
+  <div class="card">
+    <h2>Plays by title</h2>
+    <table><tbody id="statPlays"></tbody></table>
+  </div>
   </div>
 </section>
 </main>
@@ -313,7 +475,7 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + b.dataset.tab));
-  ({media: loadFiles, stats: renderStats, ads: renderAds, live: () => { renderLive(); loadYt(); }, rules: renderRules, retro: loadRetro})[b.dataset.tab]?.();
+  ({media: loadFiles, stats: renderStats, ads: renderAds, live: () => { renderLive(); loadYt(); loadKick(); }, rules: renderRules, trailers: () => loadGuide('trailers'), nexustv: () => loadGuide('nexustv'), radio: () => { loadGuide('radio'); loadLiveRadio(); }})[b.dataset.tab]?.();
   if (b.dataset.tab === 'monitor') startMonitor(); else stopMonitor();
   if (b.dataset.tab === 'agents') startAgents(); else stopAgents();
 });
@@ -340,7 +502,7 @@ function newTitle() {
 }
 function fillForm() {
   const t = cur;
-  ['title','type','year','runtime','durationSeconds','rating','imdb','popularity','resolution','language','description','director','poster','backdrop','video']
+  ['title','type','year','runtime','durationSeconds','rating','imdb','imdbId','popularity','resolution','language','description','director','poster','backdrop','video']
     .forEach(k => $('t_' + k).value = t[k] ?? '');
   $('t_cast').value = (t.cast || []).join(', ');
   ['popular','new','featured'].forEach(k => $('tag_' + k).checked = (t.tags || []).includes(k));
@@ -456,7 +618,7 @@ function collect() {
   const t = cur, num = v => v === '' ? undefined : +v;
   t.title = $('t_title').value; t.type = $('t_type').value; t.year = num($('t_year').value); t.runtime = num($('t_runtime').value) || 0;
   t.durationSeconds = num($('t_durationSeconds').value);
-  ['rating','imdb','resolution','language','description','director','poster','backdrop','video'].forEach(k => t[k] = $('t_' + k).value);
+  ['rating','imdb','imdbId','resolution','language','description','director','poster','backdrop','video'].forEach(k => t[k] = $('t_' + k).value.trim());
   t.popularity = num($('t_popularity').value) || 0;
   t.cast = $('t_cast').value.split(',').map(s => s.trim()).filter(Boolean);
   t.genres = [...$('t_genres').querySelectorAll('input:checked')].map(i => i.value);
@@ -503,7 +665,9 @@ async function uploadInto(input, kind, field, isVideo) {
       if (d) { $('t_durationSeconds').value = Math.round(d); $('t_runtime').value = Math.max(1, Math.round(d / 60)); }
       applyMovieProbe(r);
     }
-    toast('Uploaded ' + r.path + ' — remember to Save');
+    if (r.converted) toast(r.converted + ' (' + r.path + ') — remember to Save');
+    else if (kind === 'image' && (r.warnings || []).length) alert('Image note\n\n' + r.warnings.join('\n'));
+    else toast('Uploaded ' + r.path + ' — remember to Save');
   } catch (e) { toast('Upload failed: ' + e.message); }
 }
 const stripSub = t => ({label: t.label, language: t.language, file: t.file});
@@ -555,16 +719,91 @@ async function mirror(field) {
 }
 
 // ---------- ads
+let AX = null;   // last /api/admin/ads/explain answer (viewers, tones, categories, ratings)
 function renderAds() {
-  const imp = DB.stats.impressions || {};
-  $('adRows').innerHTML = DB.ads.map((a, i) => `<tr>
+  const st = DB.stats || {}, imp = st.impressions || {}, sk = st.skips || {}, skb = st.skippable || {}, eng = st.engagement || {};
+  $('adRows').innerHTML = DB.ads.map((a, i) => {
+    const sa = +a.skipAfter || 0, n = skb[a.id] || 0, e = eng[a.id];
+    const skipTxt = sa ? (n ? Math.round(100 * (sk[a.id] || 0) / n) + '%' : '–') : '<span class="muted">not skippable</span>';
+    const engTxt = sa && e && e[1] ? Math.round(100 * e[0] / e[1]) + '% <span class="muted">(' + e[1] + ')</span>' : '–';
+    const tags = [a.category, a.tone, a.minRating && a.minRating + '+', sa && 'skip ' + sa + 's', +a.freqCap && a.freqCap + '/day']
+      .filter(Boolean).map(t => `<span class="pill">${esc(String(t))}</span>`).join('');
+    return `<tr>
     <td><video src="${esc(src(a.file || a.url))}" muted preload="metadata" style="width:140px" onmouseover="this.play()" onmouseout="this.pause()"></video></td>
-    <td><input value="${esc(a.name)}" onchange="DB.ads[${i}].name=this.value;saveAd(${i})"><input value="${esc(a.advertiser || '')}" placeholder="advertiser" onchange="DB.ads[${i}].advertiser=this.value;saveAd(${i})"></td>
+    <td><input value="${esc(a.name)}" onchange="DB.ads[${i}].name=this.value;saveAd(${i})"><input value="${esc(a.advertiser || '')}" placeholder="advertiser" onchange="DB.ads[${i}].advertiser=this.value;saveAd(${i})">
+      <div style="margin-top:4px">${tags} <button class="btn ghost" style="padding:2px 8px;font-size:11px" onclick="toggleTarget(${i})">Targeting</button></div></td>
     <td>${(+a.duration || 10).toFixed(1)}s</td>
     <td><input type="number" min="1" style="width:70px" value="${a.weight || 1}" onchange="DB.ads[${i}].weight=+this.value;saveAd(${i})"></td>
     <td><input type="checkbox" ${a.enabled !== false ? 'checked' : ''} onchange="DB.ads[${i}].enabled=this.checked;saveAd(${i})"></td>
-    <td>${imp[a.id] || 0}</td>
-    <td><button class="btn red" onclick="delAd('${a.id}')">Delete</button></td></tr>`).join('');
+    <td>${imp[a.id] || 0}</td><td>${skipTxt}</td><td>${engTxt}</td>
+    <td><button class="btn red" onclick="delAd('${a.id}')">Delete</button></td></tr>
+    <tr id="tgt${i}" class="hidden"><td></td><td colspan="8">${targetForm(a, i)}</td></tr>`;
+  }).join('');
+  explainAds();
+}
+function targetForm(a, i) {
+  const opts = (list, v, blank) => (blank ? `<option value="">${blank}</option>` : '') + list.map(o => `<option ${o === v ? 'selected' : ''}>${esc(o)}</option>`).join('');
+  const tones = AX ? AX.tones : ['calm', 'energetic', 'nostalgic', 'premium', 'upbeat'];
+  const cats = AX ? AX.categories : ['drinks', 'alcohol', 'food', 'sweets', 'auto', 'tech', 'education', 'travel', 'other'];
+  const rts = AX ? AX.ratings : ['G', 'PG', 'PG-13', 'PG-16', 'PG-18'];
+  return `<div class="row">
+      <div><label>Category</label><select id="tg_category${i}">${opts(cats, a.category, '—')}</select></div>
+      <div><label>Tone</label><select id="tg_tone${i}">${opts(tones, a.tone, '—')}</select></div>
+      <div><label>Lowest audience rating</label><select id="tg_minRating${i}">${opts(rts, a.minRating, 'any')}</select></div>
+      <div><label>Competitor group</label><input id="tg_competitorGroup${i}" value="${esc(a.competitorGroup || '')}" placeholder="e.g. burgers"></div>
+    </div><div class="row">
+      <div><label>Fits genres (comma separated)</label><input id="tg_targetGenres${i}" value="${esc((a.targetGenres || []).join(', '))}"></div>
+      <div><label>Never next to genres</label><input id="tg_excludeGenres${i}" value="${esc((a.excludeGenres || []).join(', '))}"></div>
+    </div><div class="row">
+      <div><label>Skippable after (s, 0 = no)</label><input id="tg_skipAfter${i}" type="number" min="0" max="60" value="${+a.skipAfter || 0}"></div>
+      <div><label>Max per viewer per day (0 = no cap)</label><input id="tg_freqCap${i}" type="number" min="0" value="${+a.freqCap || 0}"></div>
+      <div><label>Impression goal (0 = none)</label><input id="tg_goalImpressions${i}" type="number" min="0" value="${+a.goalImpressions || 0}"></div>
+      <div><label>Campaign start</label><input id="tg_startDate${i}" type="date" value="${esc(a.startDate || '')}"></div>
+      <div><label>Campaign end</label><input id="tg_endDate${i}" type="date" value="${esc(a.endDate || '')}"></div>
+    </div>
+    <div class="bar"><button class="btn" onclick="saveTarget(${i})">Save targeting</button></div>`;
+}
+function toggleTarget(i) { $('tgt' + i).classList.toggle('hidden'); }
+async function saveTarget(i) {
+  const a = DB.ads[i];
+  ['category', 'tone', 'minRating', 'competitorGroup', 'startDate', 'endDate'].forEach(k => a[k] = $('tg_' + k + i).value.trim());
+  ['targetGenres', 'excludeGenres'].forEach(k => a[k] = $('tg_' + k + i).value.split(',').map(g => g.trim()).filter(Boolean));
+  ['skipAfter', 'freqCap', 'goalImpressions'].forEach(k => a[k] = +$('tg_' + k + i).value || 0);
+  DB.ads[i] = await api('PUT', '/api/admin/ads/' + a.id, a); toast('Targeting saved'); renderAds();
+}
+async function explainAds() {
+  const tSel = $('axTitle'), vSel = $('axViewer');
+  if (!tSel.options.length) tSel.innerHTML = DB.titles.map(t => `<option value="${esc(t.id)}">${esc(t.title || t.id)}</option>`).join('');
+  const qs = new URLSearchParams({title: tSel.value || '', viewer: vSel.value || ''});
+  AX = await api('GET', '/api/admin/ads/explain?' + qs);
+  if (vSel.options.length !== AX.viewers.length + 1) {
+    const keep = vSel.value;
+    vSel.innerHTML = '<option value="">(no viewer)</option>' + AX.viewers.map(v => `<option value="${esc(v.id)}">${esc(v.name)} · ${esc(v.id.slice(-4))}${v.maxRating ? ' · limit ' + esc(v.maxRating) : ''}</option>`).join('');
+    vSel.value = keep;
+  }
+  const c = AX.context;
+  $('axNote').innerHTML = `Genres: <b>${esc((c.genres || []).join(', ') || '—')}</b> · rating <b>${esc(c.rating || '—')}</b>` +
+    (c.parental ? ` · viewer limit <b>${esc(c.parental)}</b>` : '') +
+    (AX.rotation !== 'smart' ? ` · <span style="color:var(--ochre)">Rotation is “${esc(AX.rotation)}”: switch it to smart on the Rules tab to use this.</span>` : '');
+  const sg = v => (v > 0 ? '+' : '') + v;
+  $('axRows').innerHTML = AX.ads.map(r => `<tr style="${r.eligible ? '' : 'opacity:.55'}">
+    <td>${esc(r.name)}</td><td>${r.eligible ? r.share + '%' : '–'}</td><td>${r.eligible ? r.score : '–'}</td>
+    <td>${sg(r.context)}</td><td>${sg(r.tone)}</td><td>${sg(r.pacing)}</td><td>${r.seenToday}</td>
+    <td>${esc(r.blocked.join('; '))}</td></tr>`).join('');
+}
+// ---------- IMDb ratings (CDN reads IMDb's official daily ratings file; see cdn/imdb_ratings.py)
+async function updateImdb() {
+  const btn = $('imdbBtn'), out = $('imdbOut');
+  btn.disabled = true; out.textContent = 'Reading IMDb ratings…';
+  let st = await api('POST', '/api/admin/imdb', {});
+  while (st.state === 'running') { await new Promise(r => setTimeout(r, 1500)); st = await api('GET', '/api/admin/imdb'); }
+  btn.disabled = false;
+  if (st.state === 'error') { out.textContent = 'Failed: ' + st.error; return; }
+  const rows = st.rows || [], ok = rows.filter(r => r.status === 'updated');
+  out.innerHTML = `${ok.length} of ${rows.length} titles updated · IMDb file of ${esc(st.dataset)}` +
+    rows.filter(r => r.status !== 'updated').map(r => `<br>⚠ ${esc(r.title)}: ${esc(r.status)}`).join('') +
+    `<br>` + ok.map(r => `${esc(r.title)} ${esc(String(r.old || '–'))} → <b>${r.new.toFixed(1)}</b>`).join(' · ');
+  await load(); if (cur) pickTitle(cur.id);
 }
 async function saveAd(i) { const a = DB.ads[i]; await api('PUT', '/api/admin/ads/' + a.id, a); toast('Ad saved'); }
 async function delAd(id) { if (!confirm('Remove this ad from rotation?')) return; await api('DELETE', '/api/admin/ads/' + id); await load(); renderAds(); }
@@ -599,24 +838,81 @@ async function saveRules() {
   DB.settings = await api('PUT', '/api/admin/settings', b); toast('Ad rules saved');
 }
 
+// ---------- live radio (personal use, db.json only)
+let LR = [];
+async function loadLiveRadio() { LR = (await api('GET', '/api/admin/radio/live')).stations; renderLiveRadio(); }
+function renderLiveRadio() {
+  const f = (i, k, label, ph = '') => `<div><label>${label}</label><input value="${esc(LR[i][k] ?? '')}" placeholder="${ph}" onchange="LR[${i}].${k}=this.value"></div>`;
+  $('liveRadioRows').innerHTML = LR.length ? LR.map((c, i) => `<div class="card" style="margin-bottom:12px;background:var(--surface)">
+    <div class="row"><div style="max-width:70px"><label>Ch.</label><input value="${c.enabled === false ? 'off' : (c.number ?? '')}" disabled title="Numbered by the CDN in list order when you save"></div>${f(i, 'name', 'Name')}${f(i, 'id', 'Id', 'classicalfm')}
+      <div><label>Band</label><select onchange="LR[${i}].band=this.value"><option ${c.band !== 'AM' ? 'selected' : ''}>FM</option><option ${c.band === 'AM' ? 'selected' : ''}>AM</option></select></div>
+      ${f(i, 'freq', 'Frequency', '96.3')}${f(i, 'tagline', 'Tagline')}</div>
+    <div class="row">${f(i, 'streamUrl', 'Stream URL (MP3/AAC/HLS)', 'https://…')}${f(i, 'nowPlayingUrl', 'Now playing: JSON URL, or icy (optional)', 'icy = song title inside the stream')}</div>
+    <div class="bar"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" ${c.enabled !== false ? 'checked' : ''} onchange="LR[${i}].enabled=this.checked"> On the dial</label>
+      ${i ? `<button class="btn ghost" onclick="LR.splice(${i - 1},0,LR.splice(${i},1)[0]);renderLiveRadio()">Move up</button>` : ''}
+      <button class="btn ghost" onclick="LR.splice(${i},1);renderLiveRadio()">Remove</button></div></div>`).join('')
+    : '<p class="muted">No live stations yet.</p>';
+}
+function addLiveRadio() { LR.push({name: '', id: '', band: 'FM', freq: '', tagline: '', streamUrl: '', nowPlayingUrl: '', enabled: true}); renderLiveRadio(); }
+async function saveLiveRadio() {
+  try { LR = (await api('PUT', '/api/admin/radio/live', {stations: LR})).stations; renderLiveRadio(); toast('Live stations saved'); }
+  catch (e) { toast(e.message); }
+}
+
+// ---------- Kick chat (official API; secret stays on the CDN)
+async function loadKick() {
+  const k = await api('GET', '/api/admin/kick'), c = k.config;
+  $('kc_clientId').value = c.clientId; $('kc_clientSecret').value = '';
+  $('kc_clientSecret').placeholder = c.secretSet ? `saved (${c.secretHint}); leave blank to keep` : 'from kick.com/settings/developer';
+  $('kc_webhookPort').value = c.webhookPort; $('kc_portTxt').textContent = c.webhookPort; $('kc_publicUrl').value = c.publicUrl;
+  const ago = k.lastEvent ? Math.round(Date.now() / 1000 - k.lastEvent) + ' s ago' : 'never';
+  const ch = k.channels.map(x => `${esc(x.slug)} ${x.subscribed ? '✓ subscribed' : '… not subscribed'}${x.watched ? ' · watched now' : ''} · ${x.messages} msgs`).join('<br>');
+  const err = Object.entries(k.errors).map(([s, e]) => `<span style="color:var(--bad,#e66)">${esc(s)}: ${esc(e)}</span>`).join('<br>');
+  $('kc_status').innerHTML = [
+    !k.configured ? 'Not set up yet.' : 'Credentials saved.',
+    k.listening ? `Webhook listener on port ${c.webhookPort}${k.webhookPath}.` : `<span style="color:var(--bad,#e66)">${esc(k.listenError || 'Listener not running')}</span>`,
+    `Chat messages received: ${k.events} (last ${ago}) · rejected (bad signature): ${k.rejected}`,
+    ch, err].filter(Boolean).join('<br>');
+}
+async function saveKick() {
+  const b = {clientId: $('kc_clientId').value.trim(), publicUrl: $('kc_publicUrl').value.trim(), webhookPort: +$('kc_webhookPort').value || 8789};
+  if ($('kc_clientSecret').value.trim()) b.clientSecret = $('kc_clientSecret').value.trim();
+  try { await api('PUT', '/api/admin/kick', b); toast('Kick chat settings saved (a port change applies after a CDN restart)'); }
+  catch (e) { toast(e.message); }
+  loadKick();
+}
+async function testKick() {
+  const r = await api('POST', '/api/admin/kick/test');
+  toast(r.ok ? r.message : r.error); loadKick();
+}
+
 // ---------- live
 function renderLive() {
   $('liveRows').innerHTML = DB.live.map((c, i) => `<div class="card" style="margin-bottom:12px;background:var(--surface)">
     <div class="row">
       <div><label>Display name</label><input value="${esc(c.name)}" onchange="DB.live[${i}].name=this.value"></div>
       <div><label>Kick slug (kick.com/…)</label><input value="${esc(c.slug)}" onchange="DB.live[${i}].slug=this.value"></div>
-      <div><label>Source</label><select onchange="DB.live[${i}].source=this.value"><option ${c.source === 'kick' ? 'selected' : ''}>kick</option><option ${c.source === 'hls' ? 'selected' : ''}>hls</option></select></div>
+      <div><label>Source</label><select onchange="DB.live[${i}].source=this.value; renderLive()"><option ${c.source === 'kick' ? 'selected' : ''}>kick</option><option ${c.source === 'hls' ? 'selected' : ''}>hls</option></select></div>
       <div><label>Delivery</label><select onchange="DB.live[${i}].delivery=this.value"><option ${c.delivery !== 'proxy' ? 'selected' : ''}>direct</option><option ${c.delivery === 'proxy' ? 'selected' : ''}>proxy</option></select></div>
       <div><label>Category</label><input value="${esc(c.category || '')}" onchange="DB.live[${i}].category=this.value"></div>
     </div>
     <div class="row">
-      <div><label>HLS URL (source=hls)</label><input value="${esc(c.hlsUrl || '')}" onchange="DB.live[${i}].hlsUrl=this.value"></div>
+      <div><label id="lhl_${c.id}">HLS URL (source=hls)</label><input id="lh_${c.id}" value="${esc(c.hlsUrl || '')}" onchange="DB.live[${i}].hlsUrl=this.value"></div>
       <div><label>Fallback HLS</label><input value="${esc(c.fallbackHlsUrl || '')}" onchange="DB.live[${i}].fallbackHlsUrl=this.value"></div>
       <div><label>Avatar path/URL</label><input value="${esc(c.avatar || '')}" onchange="DB.live[${i}].avatar=this.value"></div>
     </div>
     <label>Description</label><input value="${esc(c.description || '')}" onchange="DB.live[${i}].description=this.value">
     <div class="bar"><button class="btn ghost" onclick="testLive('${c.id}', this)">Test resolve</button><span class="muted" id="lt_${c.id}"></span></div>
   </div>`).join('');
+  DB.live.forEach(c => { if (c.source !== 'hls' && !c.hlsUrl) showResolvedHls(c); });
+}
+// Kick channels have no HLS URL of their own: show the one the CDN resolves to (read-only, never saved)
+async function showResolvedHls(c) {
+  let r; try { r = await api('GET', '/api/live/' + c.id); } catch (e) { return; }
+  const inp = $('lh_' + c.id), lab = $('lhl_' + c.id), u = r.upstream || '';
+  if (!inp || !u || c.source === 'hls' || c.hlsUrl) return;
+  inp.value = u; inp.readOnly = true; inp.title = u; inp.style.color = 'var(--muted)';
+  lab.textContent = r.fallback ? 'HLS URL (Kick offline: fallback)' : 'HLS URL (resolved from Kick)';
 }
 let YT = [];
 async function loadYt() { YT = (await api('GET', '/api/admin/youtube')).items; renderYt(); }
@@ -644,34 +940,81 @@ async function testLive(id) {
 }
 
 // ---------- retro tv
-let RETRO = null;
-async function loadRetro() { RETRO = await api('GET', '/api/admin/fast'); renderRetro(); }
-function renderRetro() {
-  const col = c => '#' + String(c.color || '0x46637FFF').slice(2, 8);
-  $('retroRows').innerHTML = RETRO.channels.map((c, i) => { const st = RETRO.status[c.id] || {}; return `
+// ---------- Retro TV, Nexus TV and Radio line-ups (same engine, cdn/fast.py)
+const GUIDES = {trailers: {api: '/api/admin/trailers', ads: true}, retro: {api: '/api/admin/fast', ads: true}, nexustv: {api: '/api/admin/nexustv', ads: true}, radio: {api: '/api/admin/radio'}};
+const GD = {};
+let RADIO_SHOW_OFF = false;
+async function loadGuide(g) { GD[g] = await api('GET', GUIDES[g].api); renderGuide(g); if (g === 'trailers') renderTrlSummary(); }
+function renderTrlSummary() {
+  const S = GD.trailers.summary || {}, st = GD.trailers.stats || {};
+  $('trlSummary').innerHTML = S.fetching ? 'fetching…' : S.fetched
+    ? `${S.trailers} current trailers (${S.exactLengths} with exact lengths) · fetched ${new Date(S.fetched * 1000).toLocaleString()}${S.error ? ' · <span class="warn">' + esc(S.error) + '</span>' : ''}`
+    : 'not fetched yet';
+  const rows = Object.entries(st).map(([v, g]) => `<li>${esc(v)}: ${Object.entries(g).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([k, n]) => esc(k) + ' ' + n).join(', ')}</li>`);
+  $('trlStats').innerHTML = rows.length ? `<p class="muted" style="margin:0 0 6px">Genres watched per viewer (top 3 make For You):</p><ul style="margin:0 0 12px 18px;padding:0">${rows.join('')}</ul>` : '';
+}
+async function fetchTrailers() {
+  await api('POST', '/api/admin/trailers/refresh'); toast('Fetching trailers from KinoCheck and the Internet Archive…');
+  for (const t of [1500, 8000, 30000, 90000, 180000]) setTimeout(() => { if (!$('tab-trailers').classList.contains('hidden')) loadGuide('trailers'); }, t);
+}
+function renderGuide(g) {
+  const D = GD[g], col = c => '#' + String(c.color || '0x46637FFF').slice(2, 8), set = (i, k) => `GD.${g}.channels[${i}].${k}`;
+  const list = (i, k) => `${set(i, k)}=this.value.split(',').map(x=>x.trim()).filter(Boolean)`;
+  // Radio: archive stations that are off have been replaced by live stations, so they're hidden unless asked for
+  const shown = (c) => g !== 'radio' || c.enabled !== false || RADIO_SHOW_OFF;
+  if (g === 'radio') { const off = D.channels.filter(c => c.enabled === false).length;
+    $('radioHidden').innerHTML = !off ? '' : RADIO_SHOW_OFF ? `<a href="#" onclick="RADIO_SHOW_OFF=false;renderGuide('radio');return false">Hide the ${off} stations replaced by live radio</a>`
+      : `${off} archive stations replaced by live radio are hidden · <a href="#" onclick="RADIO_SHOW_OFF=true;renderGuide('radio');return false">show them</a>`; }
+  $(g + 'Rows').innerHTML = D.channels.map((c, i) => { if (!shown(c)) return ''; const st = D.status[c.id] || {};
+    const src = g === 'trailers' && c.source === 'kinocheck' ? `
+    <div class="row">
+      ${c.foryou ? '<div class="muted" style="flex:3;padding-top:22px">Built per viewer from the genres they watch most.</div>' : `
+      <div style="flex:2"><label>Genres (comma separated)</label><input value="${esc((c.genres || []).join(', '))}" onchange="${list(i, 'genres')}"></div>
+      <div><label>Kinds</label><input placeholder="movie, show" value="${esc((c.kinds || ['movie']).join(', '))}" onchange="${list(i, 'kinds')}"></div>
+      <div style="max-width:120px"><label>Last N days</label><input type="number" value="${c.days || ''}" onchange="${set(i, 'days')}=+this.value||undefined"></div>`}
+    </div>` : g === 'radio' ? `
+    <div class="row">
+      <div style="max-width:90px"><label>Band</label><select onchange="${set(i, 'band')}=this.value"><option ${c.band !== 'AM' ? 'selected' : ''}>FM</option><option ${c.band === 'AM' ? 'selected' : ''}>AM</option></select></div>
+      <div style="max-width:110px"><label>Frequency</label><input value="${esc(c.freq || '')}" onchange="${set(i, 'freq')}=this.value"></div>
+      <div style="max-width:120px"><label>Kind</label><select onchange="${set(i, 'kind')}=this.value"><option ${c.kind !== 'talk' ? 'selected' : ''}>music</option><option ${c.kind === 'talk' ? 'selected' : ''}>talk</option></select></div>
+      <div style="flex:2"><label>Tagline</label><input value="${esc(c.tagline || '')}" onchange="${set(i, 'tagline')}=this.value"></div>
+    </div>
+    <div class="row">
+      <div style="flex:2"><label>Programme titles (comma separated)</label><input value="${esc((c.titles || []).join(', '))}" onchange="${list(i, 'titles')}"></div>
+      <div><label>Recording identifiers</label><input value="${esc((c.recordings || []).join(', '))}" onchange="${list(i, 'recordings')}"></div>
+    </div>` : `
+    <div class="row">
+      <div><label>Archive collections (comma separated)</label><input value="${esc((c.collections || []).join(', '))}" onchange="${list(i, 'collections')}"></div>
+      <div style="flex:2"><label>Search terms</label><input value="${esc(c.query || '')}" onchange="${set(i, 'query')}=this.value"></div>
+      ${g === 'nexustv' ? `<div style="max-width:140px"><label>Licence</label><select onchange="${set(i, 'licence')}=this.value">${['cc', 'collection', 'open'].map(v =>
+        `<option ${(c.licence || 'open') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>` : ''}
+    </div>`;
+    const ads = !GUIDES[g].ads ? '' : g === 'retro' ? ' · ads on every programme' : g === 'trailers' && c.source === 'kinocheck' ? ' · opens in YouTube, no ads'
+      : st.adOk ? ` · <b style="color:var(--text)">${st.adOk}</b> may carry ads` : ' · ad-free (no programme licence allows ads)';
+    return `
   <div class="card" style="margin-bottom:12px;background:var(--surface);border-left:6px solid ${col(c)}">
     <div class="row">
-      <div style="max-width:90px"><label>Ch.</label><input type="number" value="${c.number}" onchange="RETRO.channels[${i}].number=+this.value"></div>
-      <div><label>Name</label><input value="${esc(c.name)}" onchange="RETRO.channels[${i}].name=this.value"></div>
-      <div style="max-width:120px"><label>Colour</label><input type="color" value="${col(c)}" onchange="RETRO.channels[${i}].color='0x'+this.value.slice(1).toUpperCase()+'FF'"></div>
-      <div style="max-width:110px"><label>Enabled</label><select onchange="RETRO.channels[${i}].enabled=this.value==='true'"><option value="true" ${c.enabled !== false ? 'selected' : ''}>On</option><option value="false" ${c.enabled === false ? 'selected' : ''}>Off</option></select></div>
-      <div style="max-width:110px"><label>Min (min)</label><input type="number" value="${Math.round((c.minLength || 600) / 60)}" onchange="RETRO.channels[${i}].minLength=this.value*60"></div>
-      <div style="max-width:110px"><label>Max (min)</label><input type="number" value="${Math.round((c.maxLength || 3600) / 60)}" onchange="RETRO.channels[${i}].maxLength=this.value*60"></div>
-    </div>
-    <div class="row">
-      <div><label>Archive collections (comma separated)</label><input value="${esc((c.collections || []).join(', '))}" onchange="RETRO.channels[${i}].collections=this.value.split(',').map(x=>x.trim()).filter(Boolean)"></div>
-      <div style="flex:2"><label>Search terms</label><input value="${esc(c.query || '')}" onchange="RETRO.channels[${i}].query=this.value"></div>
-    </div>
-    <div class="row">
-      <div><label>Pin identifiers</label><input placeholder="e.g. Bonanza_pd" value="${esc((c.pin || []).join(', '))}" onchange="RETRO.channels[${i}].pin=this.value.split(',').map(x=>x.trim()).filter(Boolean)"></div>
-      <div><label>Exclude identifiers</label><input value="${esc((c.exclude || []).join(', '))}" onchange="RETRO.channels[${i}].exclude=this.value.split(',').map(x=>x.trim()).filter(Boolean)"></div>
-    </div>
-    <div class="bar"><button class="btn ghost" onclick="refreshRetro('${c.id}')">Rebuild line-up</button>
-      <span class="muted">${st.building ? 'building…' : `${st.programs || 0} programmes in pool`}${st.fetched ? ' · fetched ' + new Date(st.fetched * 1000).toLocaleString() : ''}${st.error ? ' · <span class="warn">' + esc(st.error) + '</span>' : ''}</span></div>
+      <div style="max-width:90px"><label>Ch.</label>${g === 'radio' ? `<input value="${c.enabled === false ? 'off' : c.number}" disabled title="Numbered by the CDN after the live stations">`
+        : `<input type="number" value="${c.number}" onchange="${set(i, 'number')}=+this.value">`}</div>
+      <div><label>Name</label><input value="${esc(c.name)}" onchange="${set(i, 'name')}=this.value"></div>
+      <div style="max-width:120px"><label>Colour</label><input type="color" value="${col(c)}" onchange="${set(i, 'color')}='0x'+this.value.slice(1).toUpperCase()+'FF'"></div>
+      <div style="max-width:110px"><label>Enabled</label><select onchange="${set(i, 'enabled')}=this.value==='true'"><option value="true" ${c.enabled !== false ? 'selected' : ''}>On</option><option value="false" ${c.enabled === false ? 'selected' : ''}>Off</option></select></div>
+      ${g === 'trailers' ? '' : `<div style="max-width:110px"><label>Min (min)</label><input type="number" value="${Math.round((c.minLength || 600) / 60)}" onchange="${set(i, 'minLength')}=this.value*60"></div>
+      <div style="max-width:110px"><label>Max (min)</label><input type="number" value="${Math.round((c.maxLength || 3600) / 60)}" onchange="${set(i, 'maxLength')}=this.value*60"></div>`}
+    </div>${src}
+    ${g === 'trailers' && c.source === 'kinocheck' ? '' : `<div class="row">
+      <div><label>Pin identifiers</label><input placeholder="archive.org identifiers" value="${esc((c.pin || []).join(', '))}" onchange="${list(i, 'pin')}"></div>
+      <div><label>Exclude identifiers</label><input value="${esc((c.exclude || []).join(', '))}" onchange="${list(i, 'exclude')}"></div>
+    </div>`}
+    <div class="bar">${g === 'trailers' ? '' : `<button class="btn ghost" onclick="refreshGuide('${g}', '${c.id}')">Rebuild line-up</button>`}
+      <span class="muted">${c.foryou ? 'one line-up per viewer' : st.building ? 'building…' : `${st.programs || 0} ${g === 'trailers' ? 'trailers' : 'programmes'} in pool`}${ads}${st.fetched ? ' · fetched ' + new Date(st.fetched * 1000).toLocaleString() : ''}${st.error ? ' · <span class="warn">' + esc(st.error) + '</span>' : ''}</span></div>
   </div>`; }).join('');
 }
-async function saveRetro() { await api('PUT', '/api/admin/fast', {channels: RETRO.channels}); toast('Channels saved — line-ups with changed searches are rebuilding'); setTimeout(loadRetro, 1500); }
-async function refreshRetro(id) { await api('POST', '/api/admin/fast/refresh' + (id ? '?id=' + id : '')); toast('Rebuilding from the Internet Archive…'); setTimeout(loadRetro, 1200); }
+async function saveGuide(g) { await api('PUT', GUIDES[g].api, {channels: GD[g].channels}); toast('Saved — line-ups with changed searches are rebuilding'); setTimeout(() => loadGuide(g), 1500); }
+async function refreshGuide(g, id) {
+  await api('POST', GUIDES[g].api + '/refresh' + (id ? '?id=' + id : '')); toast('Rebuilding from the Internet Archive…');
+  for (const t of [1200, 5000, 15000, 40000]) setTimeout(() => { if (!$('tab-' + g).classList.contains('hidden')) loadGuide(g); }, t);
+}
 
 // ---------- live monitor
 let monTimer = null;
@@ -685,25 +1028,26 @@ function canvasCtx(id) {
 }
 function css(v) { return getComputedStyle(document.documentElement).getPropertyValue(v).trim(); }
 function drawThroughput(series) {
-  const [g, w, h] = canvasCtx('cThr'); const pad = 34;
-  const pts = series.slice(-180), max = Math.max(1e6, ...pts) * 1.15;
-  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '11px Futura, sans-serif';
-  for (let i = 0; i <= 3; i++) { const y = h - 18 - (h - 30) * i / 3; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(fmtBps(max * i / 3).replace(' ', ''), 0, y + 4); }
+  const [g, w, h] = canvasCtx('cThr'); const pad = 40, N = 60;     // last minute, one point per second
+  const pts = series.slice(-N), max = Math.max(1e6, ...pts) * 1.15;
+  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '10px Futura, sans-serif';
+  for (let i = 0; i <= 2; i++) { const y = h - 16 - (h - 26) * i / 2; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(fmtBps(max * i / 2).replace(' ', ''), 0, y + 4); }
   if (!pts.length) return;
-  const x = i => pad + (w - pad) * i / Math.max(1, 179 ), y = v => h - 18 - (h - 30) * v / max;
-  const off = 180 - pts.length;
-  g.beginPath(); g.moveTo(x(off), h - 18); pts.forEach((v, i) => g.lineTo(x(off + i), y(v))); g.lineTo(x(off + pts.length - 1), h - 18); g.closePath();
+  const x = i => pad + (w - pad) * i / (N - 1), y = v => h - 16 - (h - 26) * v / max;
+  const off = N - pts.length;
+  g.beginPath(); g.moveTo(x(off), h - 16); pts.forEach((v, i) => g.lineTo(x(off + i), y(v))); g.lineTo(x(off + pts.length - 1), h - 16); g.closePath();
   g.fillStyle = 'rgba(200,164,92,.18)'; g.fill();
   g.beginPath(); pts.forEach((v, i) => i ? g.lineTo(x(off + i), y(v)) : g.moveTo(x(off + i), y(v))); g.strokeStyle = css('--ochre'); g.lineWidth = 2; g.stroke();
-  g.fillStyle = css('--muted'); g.fillText('-3 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
+  g.fillStyle = css('--muted'); g.fillText('-1 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
 }
-function drawImpressions(per) {
+function drawImpressions(all) {
+  const per = all.slice(-10);                       // last 10 minutes
   const [g, w, h] = canvasCtx('cImp'); const pad = 24, max = Math.max(4, ...per);
-  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '11px Futura, sans-serif';
-  for (let i = 0; i <= 2; i++) { const y = h - 18 - (h - 30) * i / 2; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(Math.round(max * i / 2), 0, y + 4); }
+  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '10px Futura, sans-serif';
+  for (let i = 0; i <= 2; i++) { const y = h - 16 - (h - 26) * i / 2; g.beginPath(); g.moveTo(pad, y); g.lineTo(w, y); g.stroke(); g.fillText(Math.round(max * i / 2), 0, y + 4); }
   const bw = (w - pad) / per.length;
-  per.forEach((v, i) => { const bh = (h - 30) * v / max; g.fillStyle = i === per.length - 1 ? css('--red') : css('--blue'); g.fillRect(pad + i * bw + 2, h - 18 - bh, bw - 4, bh); });
-  g.fillStyle = css('--muted'); g.fillText('-30 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
+  per.forEach((v, i) => { const bh = (h - 26) * v / max; g.fillStyle = i === per.length - 1 ? css('--red') : css('--blue'); g.fillRect(pad + i * bw + 4, h - 16 - bh, bw - 8, bh); });
+  g.fillStyle = css('--muted'); g.fillText('-10 min', pad, h - 2); g.fillText('now', w - 24, h - 2);
 }
 async function pollMonitor() {
   let d; try { d = await api('GET', '/api/admin/live-stats'); } catch (e) { return; }
@@ -712,9 +1056,203 @@ async function pollMonitor() {
   drawThroughput(d.series); drawImpressions(d.impressionsPerMinute);
   $('tAct').innerHTML = d.active.length ? d.active.map(a => `<tr><td>${esc(a.client)}</td><td>${esc(a.title)}</td><td><span class="pill">${a.kind}</span></td><td>${fmtBps(a.bps)}</td><td>${fmtBytes(a.bytes)}</td><td>${fmtDur(d.now - a.since)}</td></tr>`).join('')
     : '<tr><td colspan="6" class="muted">Nothing streaming right now.</td></tr>';
+  renderWifi(d.devices);
+  renderLab(d.lab, d.devices || []);
   $('tTitles').innerHTML = d.perTitle.map(([t, b]) => `<tr><td>${esc(t)}</td><td style="text-align:right">${fmtBytes(b)}</td></tr>`).join('') || '<tr><td class="muted">No traffic yet.</td></tr>';
 }
-function startMonitor() { stopMonitor(); pollMonitor(); monTimer = setInterval(pollMonitor, 1000); }
+// ---------- Wi-Fi playback (player telemetry + ping + ECP)
+const fmtAgo = t => { const s = Math.max(0, Math.round(Date.now() / 1000 - t)); return s < 60 ? s + ' s ago' : Math.floor(s / 60) + ' min ago'; };
+const mb = b => b ? (b / 1e6).toFixed(1) + ' Mb/s' : '–';
+function renderWifi(devs) {
+  if (!devs || !devs.length) return;
+  $('wifiDevs').innerHTML = devs.map((d, i) => {
+    const w = d.wifi, p = d.ping, buf = d.bufferAhead;
+    const sig = [w.quality, w.signal != null && w.signal !== '' ? w.signal + (String(w.signal).includes('dB') ? '' : ' dBm') : ''].filter(Boolean).join(' · ');
+    const wifiCls = w.band === '2.4 GHz' && w.supports5G ? 'bad' : w.band === '5 GHz' ? 'good' : '';
+    const pingCls = p.loss > 0 || p.avg > 40 ? 'bad' : p.avg != null ? 'good' : '';
+    const speedCls = d.segKbpsMedian && d.levelBps && d.segKbpsMedian * 1000 < d.levelBps * 1.2 ? 'bad' : d.segKbpsMedian ? 'good' : '';
+    const bufCls = buf >= 0 && buf < 6 && d.state === 'playing' ? 'bad' : buf >= 12 ? 'good' : '';
+    return `<div class="dev">
+      <header><span class="dot ${d.online ? 'on' : ''}"></span><b>${esc(d.name)}</b>
+        <span class="muted">${esc(d.model)}${d.os ? ' · Roku OS ' + esc(d.os) : ''} · ${esc(d.ip)}${d.simulator ? ' · simulator' : ''}</span>
+        <span class="muted" style="margin-left:auto">${d.online ? esc(d.state || 'idle') + (d.title ? ' · <span style="color:var(--text)">' + esc(d.title) + '</span>' : '') + (d.duration ? ' · ' + fmtDur(d.position) + ' / ' + fmtDur(d.duration) : '') : 'last report ' + fmtAgo(d.seen)}</span></header>
+      <div class="mk">
+        <div class="${wifiCls}"><span>Wi-Fi</span><b>${esc(w.ssid || '–')}</b><small>${[w.band, w.protocol, sig, w.linkMbps ? 'link ' + w.linkMbps + ' Mb/s' : ''].filter(Boolean).map(esc).join(' · ') || esc(w.type || 'connection details pending')}${w.supports5G ? ' · 5 GHz capable' : ''}</small></div>
+        <div class="${pingCls}"><span>Ping to TV</span><b>${p.avg != null ? p.avg + ' ms' : '–'}</b><small>${p.n ? 'max ' + (p.max ?? '–') + ' ms · jitter ' + (p.jitter ?? '–') + ' ms · loss ' + p.loss + '%' : 'measuring'}</small></div>
+        <div class="${speedCls}"><span>Wi-Fi speed (segments)</span><b>${d.segKbpsMedian ? (d.segKbpsMedian / 1000).toFixed(1) + ' Mb/s' : '–'}</b><small>${d.segKbpsMin ? 'slowest ' + (d.segKbpsMin / 1000).toFixed(1) + ' Mb/s · ' : ''}${d.realtime != null ? 'download ' + d.realtime + '× realtime' : 'HLS only'}</small></div>
+        <div><span>TV measured</span><b>${mb(d.measuredBps)}</b><small>CDN sending ${mb(d.cdnBps)}</small></div>
+        <div><span>Level playing</span><b>${d.height ? d.height + 'p' : (d.format || '–').toUpperCase()}</b><small>${d.levelBps ? mb(d.levelBps) + ' · ' : ''}${d.switches} switch${d.switches === 1 ? '' : 'es'}</small></div>
+        <div class="${bufCls}"><span>Buffer ahead</span><b>${buf >= 0 ? buf.toFixed(1) + ' s' : d.bufferPct != null ? d.bufferPct + '%' : '–'}</b><small>${buf >= 0 ? (d.bufferEstimated ? 'single file · CDN estimate' : 'downloaded past the playhead') : d.format === 'hls' ? 'waiting for segments' : 'single file: not reported'}</small></div>
+        <div class="${d.rebuffers ? 'bad' : 'good'}"><span>Stalls</span><b>${d.rebuffers}</b><small>${(d.stallMs / 1000).toFixed(1)} s waiting${d.ttffMs >= 0 ? ' · start-up ' + (d.ttffMs / 1000).toFixed(1) + ' s' : ''}</small></div>
+      </div>
+      ${d.advice.length ? d.advice.map(t => `<div class="tip">⚠ ${esc(t)}</div>`).join('') : ''}
+      <div class="devcols" style="margin-top:10px">
+        <div><div class="legend">Last 10 min<em style="background:var(--ochre)"></em>TV measured<em style="background:var(--red)"></em>level bit rate<em style="background:var(--blue)"></em>buffer ahead (s, right)<em style="background:#e8dfcf"></em>lab limit</div>
+          <canvas id="cw${i}" height="170" style="width:100%"></canvas></div>
+        <div>
+          <table><thead><tr><th>Segment</th><th>Level</th><th>Size</th><th>Time</th><th>Speed</th><th>×RT</th></tr></thead><tbody>${d.segments.length ? d.segments.slice(0, 8).map(s =>
+            `<tr><td>${Math.round(s.start / 6) + 1}</td><td>${s.audio ? 'audio' : s.height ? s.height + 'p' : '–'}</td><td>${fmtBytes(s.bytes)}</td><td>${(s.ms / 1000).toFixed(2)} s</td><td>${(s.kbps / 1000).toFixed(1)} Mb/s</td><td${s.realtime > 0.8 ? ' class="warn"' : ''}>${s.realtime}</td></tr>`).join('')
+            : '<tr><td colspan="6" class="muted">No HLS segments in the last 2 minutes.</td></tr>'}</tbody></table>
+          <div style="margin-top:8px">${d.events.map(e => `<div class="ev"><i>${new Date(e.t * 1000).toLocaleTimeString()}</i>${esc(e.text)}</div>`).join('')}</div>
+        </div>
+      </div></div>`;
+  }).join('');
+  devs.forEach((d, i) => drawWifi('cw' + i, d.history));
+}
+function drawWifi(id, hist) {
+  const [g, w, h] = canvasCtx(id); const pad = 40, padR = 30, now = Date.now() / 1000, span = 600;
+  const max = Math.max(2e6, ...hist.map(s => Math.max(s.m, s.l, (s.x || 0) * 1000))) * 1.15, bmax = Math.max(30, ...hist.map(s => s.b)) * 1.1;
+  const x = t => pad + (w - pad - padR) * (1 - (now - t) / span), y = v => h - 16 - (h - 26) * v / max, yb = v => h - 16 - (h - 26) * v / bmax;
+  g.strokeStyle = css('--line'); g.fillStyle = css('--muted'); g.font = '10px Futura, sans-serif';
+  for (let k = 0; k <= 3; k++) { const yy = h - 16 - (h - 26) * k / 3; g.beginPath(); g.moveTo(pad, yy); g.lineTo(w - padR, yy); g.stroke();
+    g.fillText(fmtBps(max * k / 3).replace(' ', ''), 0, yy + 3); g.fillText(Math.round(bmax * k / 3) + 's', w - padR + 4, yy + 3); }
+  g.fillText('-10 min', pad, h - 2); g.fillText('now', w - padR - 20, h - 2);
+  const pts = hist.filter(s => now - s.t <= span); if (pts.length < 2) return;
+  const line = (sel, ys, col, wd, fill) => { const p = pts.filter(s => sel(s) >= 0 && (sel(s) > 0 || fill)); if (p.length < 2) return;
+    g.beginPath(); p.forEach((s, k) => k ? g.lineTo(x(s.t), ys(sel(s))) : g.moveTo(x(s.t), ys(sel(s))));
+    if (fill) { g.lineTo(x(p[p.length - 1].t), h - 16); g.lineTo(x(p[0].t), h - 16); g.closePath(); g.fillStyle = fill; g.fill(); }
+    else { g.strokeStyle = col; g.lineWidth = wd; g.stroke(); } };
+  line(s => s.b, yb, null, 0, 'rgba(70,99,127,.35)');
+  line(s => s.l, y, css('--red'), 2);
+  line(s => s.m, y, css('--ochre'), 2);
+  g.setLineDash([5, 4]); line(s => (s.x || 0) * 1000, y, '#e8dfcf', 1.5); g.setLineDash([]);
+}
+
+// ---------- Network lab (cdn/shaper.py)
+let LAB = {enabled: false, kbps: 8000, target: '*'}, labTouched = 0, labTimer = null;
+const LMIN = 300, LMAX = 50000;
+const pos2k = p => Math.round(LMIN * Math.pow(LMAX / LMIN, p / 1000));
+const k2pos = k => Math.round(1000 * Math.log(Math.max(LMIN, Math.min(LMAX, k)) / LMIN) / Math.log(LMAX / LMIN));
+const mbs = k => k >= 1000 ? (k / 1000).toFixed(k >= 10000 ? 0 : 1) + ' Mb/s' : k + ' kb/s';
+async function labSet(patch) {
+  try { LAB = await api('PUT', '/api/admin/shaper', patch); } catch (e) { toast('Network lab: ' + e.message); }
+  labTouched = Date.now(); paintLab();
+}
+function labSlide(v) {
+  const k = pos2k(+v); $('labVal').textContent = mbs(k); labTouched = Date.now();
+  clearTimeout(labTimer); labTimer = setTimeout(() => labSet({kbps: k, enabled: true}), 200);
+}
+function labPreset(k) { $('labSlider').value = k2pos(k); labSet({kbps: k, enabled: true}); }
+async function labRamp(stop) {
+  const body = stop ? {stop: true} : {fromKbps: Math.round(+$('rFrom').value * 1000), toKbps: Math.round(+$('rTo').value * 1000),
+    stepPct: +$('rPct').value, stepSec: +$('rSec').value, upAgain: $('rUp').checked, target: $('labTarget').value};
+  LAB = await api('POST', '/api/admin/shaper/ramp', body); labTouched = 0; paintLab();
+}
+function paintLab() {
+  $('labToggle').textContent = LAB.enabled ? 'Limit on' : 'Off'; $('labToggle').classList.toggle('on', LAB.enabled);
+  document.querySelector('.lab').classList.toggle('off', !LAB.enabled);
+  if (Date.now() - labTouched > 1500 || LAB.ramp) { $('labSlider').value = k2pos(LAB.kbps); $('labVal').textContent = mbs(LAB.kbps); }
+  $('labSub').textContent = LAB.enabled ? (LAB.target === '*' ? 'to every TV' : 'to ' + LAB.target) + (LAB.latencyMs ? ' · +' + LAB.latencyMs + ' ms' : '') : 'not limiting (drag the slider or pick a preset to start)';
+  if (document.activeElement !== $('labLat')) { $('labLat').value = LAB.latencyMs || 0; $('labLatVal').textContent = (LAB.latencyMs || 0) + ' ms'; }
+  const r = LAB.ramp;
+  $('rState').textContent = r ? `Running: step ${r.steps}, going ${r.direction}, next step in ${Math.max(0, Math.round(r.next - Date.now() / 1000))} s` : '';
+  $('rStart').textContent = r ? 'Restart' : 'Start';
+}
+function renderLab(lab, devs) {
+  if (!lab) return;
+  LAB = lab; paintLab();
+  const sel = $('labTarget'), want = ['*', ...devs.map(d => d.ip)];
+  const extra = lab.target && !want.includes(lab.target) ? lab.target : null;   // set, but that TV hasn't reported yet
+  if (extra) want.push(extra);
+  if ([...sel.options].map(o => o.value).join() !== want.join()) {
+    sel.innerHTML = '<option value="*">All TVs</option>' + devs.map(d => `<option value="${esc(d.ip)}">${esc(d.name)} · ${esc(d.ip)}</option>`).join('')
+      + (extra ? `<option value="${esc(extra)}">${esc(extra)} (not reporting)</option>` : '');
+  }
+  if (document.activeElement !== sel) sel.value = want.includes(lab.target) ? lab.target : '*';
+  // the TV under test: the selected one, else the first that is playing
+  const dev = devs.find(d => d.ip === lab.target) || devs.find(d => d.online && d.state === 'playing') || devs[0];
+  // row 1: the Mb/s scale; row 2: the levels of the title this TV plays (peak bandwidth from the playlist)
+  const ticks = [1000, 3000, 10000, 30000].map(k => `<span class="scale" style="left:${k2pos(k) / 10}%">${mbs(k)}</span>`);
+  // the levels of what the TV plays (or played last); with none known, the typical NEXUS ladder (16:9, 6 s segments)
+  const known = (dev && dev.ladder && dev.ladder.length) ? dev.ladder : null;
+  const ladder = known || [{height: 1080, bandwidth: 8.0e6}, {height: 720, bandwidth: 4.9e6}, {height: 480, bandwidth: 2.3e6}, {height: 360, bandwidth: 1.3e6}];
+  const src = known ? (dev.ladderTitle ? 'last played: ' + dev.ladderTitle : 'now playing') : 'typical ladder: play an HLS title for its exact levels';
+  ladder.forEach(l => ticks.push(`<span class="lvl${known ? '' : ' typ'}" style="left:${k2pos(l.bandwidth / 1000) / 10}%" title="${l.height}p needs about ${(l.bandwidth / 1e6).toFixed(1)} Mb/s at its peak (${esc(src)})">${l.height}p ${(l.bandwidth / 1e6).toFixed(1)}</span>`));
+  const tk = ticks.join('');
+  if ($('labTicks').dataset.html !== tk) {           // only redraw when the ticks change (polled every second)
+    $('labTicks').dataset.html = tk; $('labTicks').innerHTML = tk;
+    let lastRight = -1e9, rows = 1;
+    [...$('labTicks').querySelectorAll('.lvl')].sort((a, b) => a.offsetLeft - b.offsetLeft).forEach(el => {
+      if (el.offsetLeft < lastRight + 6) { el.style.top = '36px'; rows = 2; lastRight = -1e9; }   // collides: next row
+      else lastRight = el.offsetLeft + el.offsetWidth;
+    });
+    $('labTicks').style.height = rows > 1 ? '56px' : '40px';
+  }
+  const fetching = dev && {height: dev.fetchingHeight};
+  $('labLive').innerHTML = dev ? `<h2>${esc(dev.name)}</h2>
+    <div><span>State</span>${esc(dev.online ? dev.state : 'offline')}</div>
+    <div><span>Playing</span>${dev.height ? dev.height + 'p' : (dev.format || '–').toUpperCase()}</div>
+    <div><span>Fetching</span>${fetching && fetching.height ? fetching.height + 'p' : '–'}</div>
+    <div><span>Wi-Fi speed (segments)</span>${dev.segKbpsMedian ? (dev.segKbpsMedian / 1000).toFixed(1) + ' Mb/s' : '–'}</div>
+    <div><span>TV measured</span>${dev.measuredBps ? (dev.measuredBps / 1e6).toFixed(1) + ' Mb/s' : '–'}</div>
+    <div><span>Buffer ahead</span>${dev.bufferAhead >= 0 ? dev.bufferAhead.toFixed(1) + ' s' : '–'}</div>
+    <div><span>Stalls</span>${dev.rebuffers} (${(dev.stallMs / 1000).toFixed(1)} s)</div>` : '<p class="muted">No TV has reported yet.</p>';
+  $('labLog').innerHTML = lab.switches.length ? lab.switches.slice(0, 10).map(w => `<tr>
+      <td>${new Date(w.t * 1000).toLocaleTimeString()}</td><td>${esc(w.device)}</td>
+      <td><span class="pill">${w.what}</span> ${w.from}p ${w.direction === 'down' ? '↘' : '↗'} ${w.to}p</td>
+      <td>${w.limitKbps ? mbs(w.limitKbps) : 'none'}</td><td>${w.afterChange != null ? w.afterChange + ' s' : '–'}</td>
+      <td>${w.wifiKbps ? (w.wifiKbps / 1000).toFixed(1) + ' Mb/s' : '–'}</td><td>${w.bufferAhead >= 0 ? w.bufferAhead + ' s' : '–'}</td><td>${w.rebuffers}</td></tr>`).join('')
+    : '<tr><td colspan="8" class="muted">No switches yet. Set a limit while a TV plays an HLS title.</td></tr>';
+}
+
+// ---------- device CPU / memory (cdn/devperf.py)
+const PERF_STATE = {ok: 'live', inactive: 'NEXUS not on screen', unavailable: 'no developer ECP', idle: 'app closed', waiting: 'starting'};
+async function pollPerf() {
+  let d; try { d = await api('GET', '/api/admin/device-perf'); } catch (e) { return; }
+  const devs = d.devices || [];
+  if (!devs.length) return;
+  const have = new Set();
+  devs.forEach(v => {
+    const key = 'pf_' + v.ip.replace(/[^0-9a-z]/gi, '_'); have.add(key);
+    let el = $(key);
+    if (!el) {
+      el = document.createElement('div'); el.id = key; el.className = 'card'; el.style.marginBottom = '12px';
+      el.innerHTML = `<div class="pfHead"></div>
+        <div class="grid3" style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:10px">
+          <div><div class="muted pfL0" style="font-size:12px"></div><canvas id="${key}_cpu" height="80" style="width:100%;height:80px"></canvas></div>
+          <div><div class="muted pfL1" style="font-size:12px"></div><canvas id="${key}_mem" height="80" style="width:100%;height:80px"></canvas></div>
+          <div><div class="muted pfL2" style="font-size:12px"></div><canvas id="${key}_tex" height="80" style="width:100%;height:80px"></canvas></div>
+        </div><div class="pfBmp muted" style="font-size:12px;margin-top:8px"></div>`;
+      const box = $('perfDevs'); if (box.querySelector('p.muted')) box.innerHTML = ''; box.appendChild(el);
+    }
+    const L = v.latest, ok = v.state === 'ok' && L, pk = v.peak || {}, mb = b => (b / 1048576).toFixed(0) + ' MB';
+    const app = v.app || {};
+    el.querySelector('.pfHead').innerHTML = `<b>${esc(v.name || v.ip)}</b> <span class="muted">${esc(v.modelName || v.model || '')} · OS ${esc(v.os || '?')} · ${esc(v.ip)}</span>
+      <span class="pill" style="margin-left:8px">${esc(PERF_STATE[v.state] || v.state)}</span>
+      <span class="muted" style="margin-left:8px">screen: <b style="color:var(--text)">${esc(v.screen || '?')}</b></span>
+      ${app.warning ? `<span class="pill" style="background:var(--red);color:#fff;margin-left:8px">low memory: ${esc(app.warning)}</span>` : ''}
+      ${v.note && !ok ? `<div class="muted" style="font-size:12px;margin-top:4px">${esc(v.note)}${app.limitPercent != null ? ` · app reports ${app.limitPercent}% of its memory limit in use` : ''}</div>` : ''}`;
+    el.querySelector('.pfL0').innerHTML = ok ? `CPU <b style="color:var(--text)">${L.cpu}%</b> (user ${L.user} · sys ${L.sys}) · peak ${pk.cpu || 0}%` : 'CPU';
+    el.querySelector('.pfL1').innerHTML = ok ? `Memory <b style="color:var(--text)">${mb(L.used)}</b> of ${mb(L.limit)} · anon ${mb(L.anon)} · file ${mb(L.file)} · peak ${mb(pk.used || 0)}` : 'Memory';
+    el.querySelector('.pfL2').innerHTML = ok && L.texMax ? `Graphics <b style="color:var(--text)">${mb(L.tex)}</b> of ${mb(L.texMax)} (${Math.round(100 * L.tex / L.texMax)}%) · ${v.tex ? v.tex.count : 0} bitmaps` : 'Graphics (textures)';
+    const H = v.history || [];
+    drawPerf(key + '_cpu', H.map(s => s.cpu), 100, '%', css('--ochre'));
+    drawPerf(key + '_mem', H.map(s => s.used / 1048576), (L ? L.limit : 0) / 1048576, ' MB', css('--blue'));
+    drawPerf(key + '_tex', H.map(s => (s.tex || 0) / 1048576), (L && L.texMax ? L.texMax : 0) / 1048576, ' MB', css('--red'));
+    el.querySelector('.pfBmp').innerHTML = ok && v.bitmaps && v.bitmaps.length ? 'Largest bitmaps: ' + v.bitmaps.slice(0, 5).map(b =>
+      `${esc(b.name.split('/').pop())} <span style="color:var(--text)">${b.w}×${b.h} · ${mb(b.size)}</span>`).join(' · ') : '';
+  });
+  [...$('perfDevs').children].forEach(c => { if (c.id && !have.has(c.id)) c.remove(); });
+}
+// one line chart: last 5 minutes at 1 s, dashed line at the limit (CPU: 100 %)
+function drawPerf(id, pts, limit, unit, color) {
+  if (!$(id)) return;
+  const [g, w, h] = canvasCtx(id), pad = 38, N = 300;
+  pts = pts.slice(-N);
+  const max = Math.max(limit || 0, ...pts, 1), x = i => pad + (w - pad) * i / (N - 1), y = v => h - 14 - (h - 22) * v / max;
+  g.font = '10px Futura, sans-serif'; g.fillStyle = css('--muted'); g.strokeStyle = css('--line'); g.lineWidth = 1;
+  [0, max / 2].forEach(v => { g.beginPath(); g.moveTo(pad, y(v)); g.lineTo(w, y(v)); g.stroke(); g.fillText(Math.round(v) + unit, 0, y(v) + 4); });
+  if (limit) { g.setLineDash([4, 4]); g.strokeStyle = css('--red'); g.beginPath(); g.moveTo(pad, y(limit)); g.lineTo(w, y(limit)); g.stroke(); g.setLineDash([]);
+    g.fillStyle = css('--red'); g.fillText('limit ' + Math.round(limit) + unit, w - 90, y(limit) - 3); }
+  g.fillStyle = css('--muted'); g.fillText('-5 min', pad, h - 1); g.fillText('now', w - 22, h - 1);
+  if (!pts.length) return;
+  const off = N - pts.length;
+  g.beginPath(); g.moveTo(x(off), y(0)); pts.forEach((v, i) => g.lineTo(x(off + i), y(v))); g.lineTo(x(off + pts.length - 1), y(0)); g.closePath();
+  g.globalAlpha = .18; g.fillStyle = color; g.fill(); g.globalAlpha = 1;
+  g.beginPath(); pts.forEach((v, i) => i ? g.lineTo(x(off + i), y(v)) : g.moveTo(x(off + i), y(v))); g.strokeStyle = color; g.lineWidth = 2; g.stroke();
+}
+
+function startMonitor() { stopMonitor(); pollMonitor(); pollPerf(); monTimer = setInterval(() => { pollMonitor(); pollPerf(); }, 1000); }
 function stopMonitor() { if (monTimer) clearInterval(monTimer); monTimer = null; }
 
 // ---------- agents (MCP)
@@ -725,7 +1263,7 @@ async function pollAgents() {
   const ep = location.origin + '/mcp';
   $('agEndpoint').textContent = ep;
   $('agCC').textContent = 'claude mcp add --transport http nexus ' + ep;
-  $('agCD').textContent = 'python3 ' + (d.bridge || 'cdn/mcp_stdio.py') + ' ' + ep + '   (as a local MCP server command)';
+  $('agCD').textContent = 'python3 "' + (d.bridge || 'cdn/mcp_stdio.py') + '" ' + ep + '   (as a local MCP server command)';   // quoted: the path may contain spaces
   $('agClients').innerHTML = d.clients.length ? d.clients.slice().reverse().map(c => esc(c.name) + ' <span class="muted">· connected ' + ago(c.since) + '</span>').join('<br>') : 'No MCP client has connected yet.';
   $('agViewers').innerHTML = d.viewers.length ? d.viewers.map(v => `
     <div style="border-top:1px solid var(--line);padding:10px 0">
@@ -739,15 +1277,19 @@ async function pollAgents() {
         <ol style="margin:6px 0 0 18px;padding:0">${v.recs.items.map(i => `<li>${esc(i.title)} <span class="muted">— ${esc(i.reason)}</span></li>`).join('')}</ol></div>`
         : '<div class="muted">No recommendations published yet.</div>'}
     </div>`).join('') : '<p class="muted">No viewers yet — play something in the app and its watch history appears here.</p>';
-  const a = d.announcement, rp = (d.retroPicks || {}).picks || {};
+  const a = d.announcement, rp = (d.trailersPicks || {}).picks || {}, np = (d.nexustvPicks || {}).picks || {};
   $('agShared').innerHTML = (a && a.expires * 1000 > Date.now()
       ? `<div><span class="pill">${esc(a.by || 'agent')}</span> <b>${esc(a.headline)}</b> <span class="muted">· ${ago(a.published)} · shown until ${new Date(a.expires * 1000).toLocaleDateString()}</span>
          <ol style="margin:6px 0 0 18px;padding:0">${a.items.map(i => `<li>${esc(((DB || {}).titles || []).find(t => t.id === i.id)?.title || i.id)} <span class="muted">— ${esc(i.reason)}</span></li>`).join('')}</ol></div>`
       : '<p class="muted">No announcement on Home. The agent adds one with publish_announcement.</p>')
     + (Object.keys(rp).length
-      ? `<div style="margin-top:10px"><b>Retro TV picks</b> <span class="muted">· ${ago(d.retroPicks.published)}</span><ul style="margin:6px 0 0 18px;padding:0">${Object.entries(rp).map(([c, p]) =>
+      ? `<div style="margin-top:10px"><b>Trailer+ picks</b> <span class="muted">· ${ago(d.trailersPicks.published)}</span><ul style="margin:6px 0 0 18px;padding:0">${Object.entries(rp).map(([c, p]) =>
           `<li>${esc(c)}: ${esc(p.title)} <span class="muted">at ${new Date(p.start * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})} — ${esc(p.reason)}</span></li>`).join('')}</ul></div>`
-      : '<p class="muted">No Retro TV picks yet. The agent adds them with publish_retro_picks.</p>');
+      : '<p class="muted">No Trailer+ picks yet. The agent adds them with publish_retro_picks(guide="trailers").</p>')
+    + (Object.keys(np).length
+      ? `<div style="margin-top:10px"><b>Nexus TV picks</b> <span class="muted">· ${ago(d.nexustvPicks.published)}</span><ul style="margin:6px 0 0 18px;padding:0">${Object.entries(np).map(([c, p]) =>
+          `<li>${esc(c)}: ${esc(p.title)} <span class="muted">at ${new Date(p.start * 1000).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})} — ${esc(p.reason)}</span></li>`).join('')}</ul></div>`
+      : '<p class="muted">No Nexus TV picks yet. The agent adds them with publish_retro_picks(guide="nexustv").</p>');
   $('agLog').innerHTML = d.log.length ? d.log.map(l => `<tr><td>${new Date(l.t * 1000).toLocaleTimeString()}</td><td>${esc(l.client)}</td><td>${l.ok ? '' : '<span class="warn">✗</span> '}${esc(l.tool)}</td><td class="muted" style="max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(l.error || JSON.stringify(l.args))}">${esc(l.error || JSON.stringify(l.args))}</td></tr>`).join('')
     : '<tr><td colspan="4" class="muted">No tool calls yet.</td></tr>';
 }
@@ -756,7 +1298,50 @@ async function resetParental(v) {
   await api('POST', '/api/admin/viewers/reset-parental?viewer=' + encodeURIComponent(v)); toast('Parental controls reset'); pollAgents();
 }
 async function clearRecs(v) { await api('POST', '/api/admin/agents/clear?viewer=' + encodeURIComponent(v)); toast('Recommendations cleared'); pollAgents(); }
-function startAgents() { stopAgents(); pollAgents(); agTimer = setInterval(pollAgents, 3000); }
+// ---------- connect Claude (agent_connect.py on the CDN)
+let AC = {enabled: true};
+function paintConnect(st) {
+  if (!st) return;
+  AC = st;
+  $('acToggle').textContent = st.enabled ? 'On' : 'Off';
+  $('acToggle').className = 'btn ghost ' + (st.enabled ? 'on' : 'off');
+  $('acState').textContent = st.enabled ? 'MCP clients may connect and publish rows' : 'MCP clients are refused until you turn this on';
+  const d = st.desktop, c = st.code;
+  $('acDesk').textContent = !d.installed ? 'not installed on this Mac'
+    : d.connected ? (d.current ? '✓ ' + d.note + ' (restart Claude Desktop after changes)' : '⚠ ' + d.note + '. Connect updates it')
+    : 'not connected';
+  $('acDeskAdd').textContent = d.connected && !d.current ? 'Update' : 'Connect';
+  $('acDeskAdd').disabled = !d.installed || (d.connected && d.current); $('acDeskDel').disabled = !d.connected;
+  $('acCode').textContent = !c.cli && !c.connected ? 'claude command not found'
+    : c.user.connected ? '✓ connected for all sessions' + (c.current ? '' : ' (older address: Connect updates it)')
+    : c.project.connected ? '✓ connected for this project only' : 'not connected';
+  $('acCodeAdd').disabled = !c.cli || (c.user.connected && c.current); $('acCodeDel').disabled = !c.cli || !c.user.connected;
+  if (!st.local) $('acMsg').textContent = 'Changes work only from this Mac: open http://localhost:' + location.port + '/admin';
+  paintRun(st.run || {});
+}
+let runTimer = null;
+function paintRun(r) {
+  const busy = r.state === 'running';
+  $('arRefresh').disabled = busy || !AC.enabled || !AC.code.cli;
+  $('arDaily').disabled = $('arRefresh').disabled;
+  const label = r.prompt === 'daily_refresh' ? 'Daily refresh' : 'Refresh';
+  const cost = r.costUsd ? ' · ' + '$' + r.costUsd.toFixed(2) : '';
+  $('arState').textContent = busy ? '⏳ ' + label + ' running… ' + (r.elapsed || 0) + ' s (usually 1–3 minutes)'
+    : r.state === 'done' ? '✓ ' + label + ' finished ' + ago(r.finished) + ' in ' + r.seconds + ' s' + cost + '\n' + (r.result || '')
+    : r.state === 'error' ? '✗ ' + label + ' failed: ' + (r.result || '') : '';
+  clearTimeout(runTimer);
+  if (busy) runTimer = setTimeout(async () => { await loadConnect(); if (AC.run && AC.run.state !== 'running') pollAgents(); }, 2000);
+}
+async function loadConnect() { try { paintConnect(await api('GET', '/api/admin/agents/connect')); } catch (e) {} }
+async function agentAction(action) {
+  $('acMsg').textContent = action === 'test' ? 'Testing…' : 'Working…';
+  try {
+    const r = await api('POST', '/api/admin/agents/connect', {action});
+    $('acMsg').textContent = (r.ok ? '✓ ' : '✗ ') + r.message; paintConnect(r.status);
+  } catch (e) { $('acMsg').textContent = '✗ ' + e.message; loadConnect(); }
+}
+
+function startAgents() { stopAgents(); loadConnect(); pollAgents(); agTimer = setInterval(pollAgents, 3000); }
 function stopAgents() { if (agTimer) clearInterval(agTimer); agTimer = null; }
 
 // ---------- media & stats
@@ -777,7 +1362,8 @@ async function renderStats() {
   DB = await api('GET', '/api/admin/db');
   const s = DB.stats;
   $('statAds').innerHTML = DB.ads.map(a => { const i = s.impressions[a.id] || 0, c = s.completes[a.id] || 0;
-    return `<tr><td>${esc(a.name)}</td><td>${i}</td><td>${c}</td><td>${i ? Math.round(c / i * 100) + '%' : '–'}</td></tr>`; }).join('');
+    const k = (s.skips || {})[a.id] || 0, at = (s.skipAtSum || {})[a.id] || 0;
+    return `<tr><td>${esc(a.name)}</td><td>${i}</td><td>${c}</td><td>${i ? Math.round(c / i * 100) + '%' : '–'}</td><td>${k}</td><td>${k ? (at / k).toFixed(1) + ' s' : '–'}</td></tr>`; }).join('');
   $('statPlays').innerHTML = DB.titles.map(t => `<tr><td>${esc(t.title)}</td><td>${s.plays[t.id] || 0} plays</td></tr>`).join('');
 }
 async function resetStats() { await api('POST', '/api/admin/stats/reset'); renderStats(); }

@@ -8,6 +8,14 @@ sub init()
     m.adBox = m.top.findNode("adBox")
     m.adLabel = m.top.findNode("adLabel")
     m.adName = m.top.findNode("adName")
+    m.skipBox = m.top.findNode("skipBox")
+    m.skipLabel = m.top.findNode("skipLabel")
+    m.skipEdge = m.top.findNode("skipEdge")
+    SetFont(m.skipLabel, 17, true)
+    m.adSkipAfter = 0
+    m.adQuart = 0
+    m.pipSkipAfter = 0
+    m.pipQuart = 0
     m.msg = m.top.findNode("msg")
     m.liveBadge = m.top.findNode("liveBadge")
     SetFont(m.adLabel, 17, true)
@@ -28,6 +36,14 @@ sub init()
     m.toastTimer = m.top.findNode("toastTimer")
     m.toastTimer.observeField("fire", "hideToast")
     m.static = m.top.findNode("static")
+    m.noiseA = m.top.findNode("noiseA")
+    m.noiseB = m.top.findNode("noiseB")
+    m.rollBand = m.top.findNode("rollBand")
+    m.rollDark = m.top.findNode("rollDark")
+    m.tearLine = m.top.findNode("tearLine")
+    m.rollY = 0
+    m.staticTimer = m.top.findNode("staticTimer")
+    m.staticTimer.observeField("fire", "onStaticTick")
     m.staticCh = m.top.findNode("staticCh")
     SetFont(m.staticCh, 44, true)
     m.banner = m.top.findNode("banner")
@@ -43,6 +59,8 @@ sub init()
     m.pip = m.top.findNode("pip")
     m.pipClip = m.top.findNode("pipClip")
     m.pipSheets = m.top.findNode("pipSheets")
+    m.pipSlots = {}
+    m.pipOld = []
     m.pipCount = m.top.findNode("pipCount")
     m.pipName = m.top.findNode("pipName")
     SetFont(m.pipCount, 14, true)
@@ -51,11 +69,13 @@ sub init()
     m.pipTimer.observeField("fire", "onPipTick")
     m.pipActive = false
     m.adFormat = "break"
+    m.trailerCounted = -1
     m.pipSize = 25
     m.subBottom = 650
     m.statsPanel = m.top.findNode("stats")
     m.statsKeys = m.top.findNode("statsKeys")
     m.statsVals = m.top.findNode("statsVals")
+    m.perf = invalid
     SetFont(m.top.findNode("statsHead"), 13, true)
     SetFont(m.statsKeys, 14, true)
     SetFont(m.statsVals, 14)
@@ -71,6 +91,8 @@ sub init()
     m.playStartMs = 0
     m.adsServed = 0
     m.cdnStream = invalid
+    m.cdnHlsEnd = -1
+    m.cdnLevelH = 0
     m.pingMs = -1
     m.statsTick = 0
     m.sparkVals = []
@@ -90,7 +112,23 @@ sub init()
     m.cueShown = -1
     m.video.observeField("state", "onState")
     m.video.observeField("position", "onPosition")
+    ' network: every downloaded HLS segment (size, download time, level) -> buffer ahead + Wi-Fi telemetry
+    m.video.observeField("downloadedSegment", "onSegment")
+    m.netTimer = m.top.findNode("netTimer")
+    m.netTimer.observeField("fire", "sendTelemetry")
+    m.di = CreateObject("roDeviceInfo")
+    resetNet()
     m.mode = "idle"
+    ' Kick chat
+    m.chat = m.top.findNode("chat")
+    m.chatMsgs = m.top.findNode("chatMsgs")
+    m.chatNote = m.top.findNode("chatNote")
+    m.chatTimer = m.top.findNode("chatTimer")
+    m.chatTimer.observeField("fire", "pollChat")
+    SetFont(m.top.findNode("chatHead"), 16, true)
+    SetFont(m.chatNote, 14)
+    SetFont(m.top.findNode("chatHint"), 14)
+    resetChat()
     m.tasks = []
     m.midrolls = []
     m.lastSaved = 0
@@ -126,6 +164,7 @@ sub onRequest()
     m.reportedDone = false
     resetUpNext()
     hideScrub()
+    resetChat()
     showMsg("Loading…")
     if m.req.mode = "fast" then
         m.fastChannels = m.req.channels
@@ -168,6 +207,145 @@ sub onLiveInfo(ev as Object)
     m.top.findNode("liveName").text = name
     m.video.enableTrickPlay = false
     playNode(c)
+    if AnyToStr(r.source) = "kick" then startChat()
+end sub
+
+' ---------------------------------------------------------------- Kick chat
+sub resetChat()
+    m.chatTimer.control = "stop"
+    m.chatOn = false            ' panel shown
+    m.chatAvail = false         ' the CDN can deliver chat for this stream
+    m.chatWant = true           ' the viewer hasn't hidden it
+    m.chatSeq = 0
+    m.chatTask = invalid
+    m.chatLines = []
+    m.chatNoteText = ""
+    m.chatMsgs.removeChildrenIndex(m.chatMsgs.getChildCount(), 0)
+    m.chatNote.text = ""
+    setChatVisible(false)
+end sub
+
+sub startChat()
+    m.chatAvail = true
+    IconLine("chatHint", m.top.findNode("chatHint"), ["@asterisk", "HIDE CHAT"], 14, false, "left")
+    setChatVisible(true)
+    pollChat()
+    m.chatTimer.control = "start"
+end sub
+
+sub setChatVisible(on as Boolean)
+    m.chatOn = on
+    m.chat.visible = on
+    if on then
+        m.video.width = 960
+        m.video.height = 540
+        m.video.translation = [0, 90]
+    else
+        m.video.width = 1280
+        m.video.height = 720
+        m.video.translation = [0, 0]
+    end if
+end sub
+
+sub toggleChat()
+    if not m.chatAvail then
+        t = m.chatNoteText
+        if t = "" then t = "This stream has no chat."
+        showToast(t)
+        return
+    end if
+    m.chatWant = not m.chatOn
+    setChatVisible(m.chatWant)
+end sub
+
+sub pollChat()
+    if m.chatTask <> invalid or m.req = invalid or m.req.mode <> "live" then return
+    m.chatTask = ApiGet("/api/live/chat/" + m.req.liveId, "onChat", { since: AnyToStr(m.chatSeq) })
+end sub
+
+sub onChat(ev as Object)
+    m.chatTask = invalid
+    r = ev.getData()
+    if m.mode <> "live" or r = invalid or r.status = invalid then return
+    st = AnyToStr(r.status)
+    m.chatNoteText = AnyToStr(r.note)
+    if st = "none" or st = "setup" then
+        ' nothing to show here: give the picture the whole screen, keep ✱ explaining why
+        m.chatTimer.control = "stop"
+        m.chatAvail = false
+        setChatVisible(false)
+        return
+    end if
+    m.chatNote.text = m.chatNoteText
+    m.chatSeq = Int(AnyToNum(r.seq))
+    if r.messages = invalid or r.messages.Count() = 0 then return
+    for each msg in r.messages
+        m.chatLines.Push(msg)
+    end for
+    while m.chatLines.Count() > 30
+        m.chatLines.Shift()
+    end while
+    renderChat()
+end sub
+
+function chatColor(hex as String) as String
+    ' Kick sends "#RRGGBB"; the label takes "0xRRGGBBAA". Too-dark names fall back to the NEXUS ochre.
+    h = UCase(hex.Replace("#", ""))
+    if Len(h) <> 6 then return "0xC8A45CFF"
+    digits = "0123456789ABCDEF"
+    sum = 0
+    for i = 0 to 4 step 2
+        hi = Instr(1, digits, Mid(h, i + 1, 1)) - 1
+        lo = Instr(1, digits, Mid(h, i + 2, 1)) - 1
+        if hi < 0 or lo < 0 then return "0xC8A45CFF"
+        sum = sum + hi * 16 + lo
+    end for
+    if sum < 220 then return "0xC8A45CFF"
+    return "0x" + h + "FF"
+end function
+
+sub renderChat()
+    cbox = m.chatMsgs
+    cbox.removeChildrenIndex(cbox.getChildCount(), 0)
+    top = 96
+    if m.chatNote.text <> "" then top = 120
+    y = 652
+    i = m.chatLines.Count() - 1
+    while i >= 0 and y > top
+        msg = m.chatLines[i]
+        tx = cbox.createChild("Label")
+        SetFont(tx, 15)
+        tx.width = 284
+        tx.wrap = true
+        tx.maxLines = 4
+        tx.color = &hE8DFCFFF
+        tx.text = AnyToStr(msg.text)
+        th = tx.boundingRect().height
+        if th <= 0 then th = 20 * (1 + Int(Len(tx.text) / 34))
+        nm = cbox.createChild("Label")
+        SetFont(nm, 13, true)
+        nm.width = 284
+        nm.color = chatColor(AnyToStr(msg.color))
+        who = AnyToStr(msg.user)
+        if msg.badges <> invalid then
+            for each bd in msg.badges
+                if bd = "moderator" then who = who + "  · MOD"
+                if bd = "broadcaster" then who = who + "  · HOST"
+            end for
+        end if
+        nm.text = who
+        nh = nm.boundingRect().height
+        if nh <= 0 then nh = 17
+        y = y - th - nh - 10
+        if y < top then
+            cbox.removeChild(tx)
+            cbox.removeChild(nm)
+        else
+            nm.translation = [20, y]
+            tx.translation = [20, y + nh + 1]
+        end if
+        i = i - 1
+    end while
 end sub
 
 ' ---------------------------------------------------------------- vod + ads
@@ -190,13 +368,16 @@ sub onPlayback(ev as Object)
     if ads <> invalid and ads.enabled = true then
         if m.adFormat = "pip" and ads.preroll <> invalid and ads.preroll.Count() > 0 then
             ' PIP: the "pre-roll" appears a few seconds into the title instead of before it
-            m.midrolls.Push({ offset: m.resumeAt + 4, ads: ads.preroll, done: false })
+            m.midrolls.Push({ offset: m.resumeAt + 4, ads: ads.preroll, done: false, format: "pip" })
             ads.preroll = []
         end if
         if ads.midrolls <> invalid then
             for each b in ads.midrolls
                 ' skip breaks that lie before the resume point
-                if AnyToNum(b.offset) > m.resumeAt + 1 then m.midrolls.Push({ offset: AnyToNum(b.offset), ads: b.ads, done: false })
+                ' each break says how it plays ("pip" or "break"); format "both" mixes them in one title
+                bf = m.adFormat
+                if b.format <> invalid then bf = AnyToStr(b.format)
+                if AnyToNum(b.offset) > m.resumeAt + 1 then m.midrolls.Push({ offset: AnyToNum(b.offset), ads: b.ads, done: false, format: bf })
             end for
         end if
         if ads.preroll <> invalid and ads.preroll.Count() > 0 then
@@ -218,6 +399,7 @@ sub playCurrentAd()
     if m.podIndex >= m.pod.Count() then
         m.adBox.visible = false
         m.adName.visible = false
+        m.skipBox.visible = false
         if m.req.mode = "fast" then
             playContent(fastPosition())      ' stay "live": skip ahead by the time the ads took
         else
@@ -237,9 +419,48 @@ sub playCurrentAd()
     m.adName.visible = true
     hideSub()
     m.adName.text = "Advertisement  ·  " + AnyToStr(ad.name)
+    m.adSkipAfter = AnyToNum(ad.skipAfter)
+    m.adQuart = 0
+    m.skipBox.translation = [1004, 608]
+    m.skipBox.visible = (m.adSkipAfter > 0)
     updateAdLabel(0)
+    updateSkip(0)
     playNode(c)
 end sub
+
+' Skippable ads: countdown until the skip point, then OK skips (the CDN learns from when viewers skip)
+sub updateSkip(atPos as Dynamic)
+    if m.adSkipAfter <= 0 then return
+    showSkipState(m.adSkipAfter - atPos)
+end sub
+
+sub showSkipState(wait as Dynamic)
+    if wait > 0 then
+        m.skipLabel.text = "Skip in " + AnyToStr(Int(wait + 0.99))
+        m.skipEdge.color = "0x6E6A62FF"
+    else
+        m.skipLabel.text = "Skip ad   ›   OK"
+        m.skipEdge.color = "0xC8A45CFF"
+    end if
+end sub
+
+sub skipAd()
+    track("skip", m.video.position)
+    m.skipBox.visible = false
+    m.podIndex = m.podIndex + 1
+    playCurrentAd()
+end sub
+
+' quartile events (25 / 50 / 75 %) for one ad, given how far it has played
+function nextQuartile(done as Integer, atPos as Dynamic, dur as Dynamic) as Integer
+    if dur <= 0 then return done
+    names = ["firstQuartile", "midpoint", "thirdQuartile"]
+    if done < 3 and atPos >= dur * (done + 1) / 4 then
+        m.quartEvent = names[done]
+        return done + 1
+    end if
+    return done
+end function
 
 sub updateAdLabel(atPos as Dynamic)
     ad = m.pod[m.podIndex]
@@ -252,12 +473,15 @@ sub playContent(atPos as Dynamic)
     m.mode = "content"
     m.adBox.visible = false
     m.adName.visible = false
+    m.skipBox.visible = false
     m.seekTarget = AnyToNum(atPos)
     m.contentStarted = false
     c = CreateObject("roSGNode", "ContentNode")
     c.url = m.pb.url
     c.streamFormat = AnyToStr(m.pb.streamFormat)
     c.title = AnyToStr(m.pb.title)
+    ' adaptive ladder: let Roku move between 1080p / 720p / 480p / 360p as the Wi-Fi speed changes
+    if c.streamFormat = "hls" then c.SwitchingStrategy = "full-adaptation"
     if m.seekTarget > 1 then c.playStart = Int(m.seekTarget)
     m.video.enableTrickPlay = false        ' NEXUS draws its own scrub bar with thumbnail previews
     m.video.trickPlayBarVisibilityAuto = false
@@ -268,6 +492,10 @@ end sub
 sub playNode(c as Object)
     m.playStartMs = m.statsClock.TotalMilliseconds()
     m.stallStart = -1
+    m.bufEnd = -1
+    m.lastSegH = 0
+    m.cdnLevelH = 0
+    m.netTimer.control = "start"
     m.video.control = "stop"
     m.video.content = c
     m.video.setFocus(true)
@@ -341,7 +569,16 @@ sub onPosition()
     p = m.video.position
     if m.mode = "ad" then
         updateAdLabel(p)
+        updateSkip(p)
+        if m.adStarted then
+            q = nextQuartile(m.adQuart, p, AnyToNum(m.pod[m.podIndex].duration))
+            if q <> m.adQuart then
+                m.adQuart = q
+                track(m.quartEvent)
+            end if
+        end if
     else if m.mode = "content" and m.contentStarted then
+        if m.req.mode = "fast" then trailerWatched(p)
         due = invalid
         for each b in m.midrolls
             if not b.done and p >= b.offset then
@@ -349,9 +586,10 @@ sub onPosition()
                 due = b
             end if
         end for
-        if due <> invalid and due.ads <> invalid and due.ads.Count() > 0 and m.adFormat = "pip" then
+        if due <> invalid and due.ads <> invalid and due.ads.Count() > 0 and due.format = "pip" then
             startPip(due.ads)                     ' title keeps playing full-screen
         else if due <> invalid and due.ads <> invalid and due.ads.Count() > 0 then
+            if m.pipActive then stopPip()         ' (format "both") a full-screen break replaces a PIP ad still showing
             m.resumeAt = p
             saveProgress(p)
             startAdPod(due.ads)
@@ -394,10 +632,17 @@ sub reportWatch(p as Dynamic, finished as Boolean)
     if m.tasks.Count() > 12 then m.tasks.Shift()
 end sub
 
-sub track(ev as String)
-    ad = m.pod[m.podIndex]
+sub track(ev as String, at = -1 as Dynamic)
+    if m.pod = invalid or m.podIndex >= m.pod.Count() then return
+    trackAd(m.pod[m.podIndex], ev, at)
+end sub
+
+' ad events -> CDN /api/track (impressions, quartiles, completes, skips; viewer for frequency caps)
+sub trackAd(ad as Object, ev as String, at = -1 as Dynamic)
     if ad = invalid then return
-    m.tasks.Push(ApiPost("/api/track", { event: ev, adId: ad.id, titleId: AnyToStr(m.req.id) }))
+    body = { event: ev, adId: ad.id, titleId: AnyToStr(m.req.id), viewer: AnyToStr(m.global.viewerId) }
+    if at >= 0 then body["at"] = at
+    m.tasks.Push(ApiPost("/api/track", body))
     if m.tasks.Count() > 12 then m.tasks.Shift()
 end sub
 
@@ -423,9 +668,16 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         m.video.control = "resume"
         return true
     end if
+    if key = "OK" and m.pipActive and not m.scrubbing and m.pipSkipAfter > 0 and pipElapsed() >= m.pipSkipAfter then
+        skipPip()
+        return true
+    end if
     if handleScrubKey(key) then return true
     if key = "back" then
+        resetChat()
         m.statsTimer.control = "stop"
+        sendTelemetry("closed")
+        m.netTimer.control = "stop"
         stopPip()
         if m.mode = "content" and m.contentStarted then
             saveProgress(m.video.position)
@@ -455,6 +707,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
             m.video.control = "stop"
             m.adBox.visible = false
             m.adName.visible = false
+            m.skipBox.visible = false
             tuneFast(false)
             return true
         else if key = "OK" and m.mode = "content" then
@@ -462,11 +715,19 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
             return true
         end if
     end if
+    if key = "options" and m.mode = "live" then
+        toggleChat()
+        return true
+    end if
     if key = "options" and m.mode <> "live" then
         cycleSubtitles()
         return true
     end if
-    if m.mode = "ad" then return true          ' no skipping/seeking during ads
+    if m.mode = "ad" and key = "OK" and m.adStarted and m.adSkipAfter > 0 and m.video.position >= m.adSkipAfter then
+        skipAd()
+        return true
+    end if
+    if m.mode = "ad" then return true          ' no seeking during ads (skippable ads: OK after the countdown)
     return false
 end function
 
@@ -595,7 +856,15 @@ sub tuneFast(isBreak as Boolean)
     showStatic()
     brk = "0"
     if isBreak then brk = "1"
-    m.tasks.Push(ApiGet("/api/fast/tune/" + id, "onFastTune", { break: brk }))
+    api = AnyToStr(m.req.api)
+    if api = "" then api = "/api/fast"
+    q = { break: brk }
+    ' Trailer+ rows: the chosen classic plays first (from the start), then the channel carries on live
+    if AnyToStr(m.req.startItem) <> "" then
+        q.item = AnyToStr(m.req.startItem)
+        m.req.startItem = ""
+    end if
+    m.tasks.Push(ApiGet(api + "/tune/" + id, "onFastTune", q))
     if m.tasks.Count() > 12 then m.tasks.Shift()
 end sub
 
@@ -611,6 +880,7 @@ sub onFastTune(ev as Object)
     if r.channel.id <> m.fastChannels[m.fastIndex] then return     ' viewer already flipped again
     m.fast = r
     m.fastClock = CreateObject("roTimespan")
+    if r.fromStart = true then m.fastClock = invalid     ' a trailer picked on Trailer+: from 0:00, after its ad
     m.fastOffset = AnyToNum(r.offset)
     m.pb = { url: r.program.url, streamFormat: "mp4", duration: r.program.duration,
              title: Pad2(Int(AnyToNum(r.channel.number))) + "  " + AnyToStr(r.channel.name) + "  ·  " + AnyToStr(r.program.title) }
@@ -624,6 +894,20 @@ sub onFastTune(ev as Object)
     end if
 end sub
 
+' Trailer+ classic channels: once half of a trailer has been watched, its genres count towards the
+' viewer's For You channel (once per trailer)
+sub trailerWatched(p as Float)
+    if AnyToStr(m.req.api) <> "/api/trailers" or m.fast = invalid or m.fast.program = invalid then return
+    start = EpochOf(m.fast.program.start)
+    if m.trailerCounted = start then return
+    dur = AnyToNum(m.fast.program.duration)
+    if dur <= 0 or p - m.seekTarget < dur * 0.5 then return
+    m.trailerCounted = start
+    id = AnyToStr(m.fast.channel.id)
+    m.tasks.Push(ApiPost("/api/trailers/watched", { viewer: AnyToStr(m.global.viewerId), channel: id, schedId: id, start: start,
+                                                                      item: AnyToStr(m.fast.program.item) }))
+end sub
+
 ' where the programme is "now" (broadcast time), counting time spent on ads/tuning
 function fastPosition() as Float
     if m.fastClock = invalid then return 0
@@ -635,7 +919,11 @@ sub showBanner()
     r = m.fast
     m.top.findNode("bannerAccent").color = AnyToStr(r.channel.color)
     m.top.findNode("bnNum").text = Pad2(Int(AnyToNum(r.channel.number)))
-    m.top.findNode("bnName").text = UCase(AnyToStr(r.channel.name)) + "   ·   RETRO TV"
+    section = AnyToStr(m.req.section)
+    if section = "" then section = "Retro TV"
+    bn = UCase(AnyToStr(r.channel.name))
+    if AnyToStr(r.channel.region) <> "" then bn = bn + "   ·   " + UCase(AnyToStr(r.channel.region))
+    m.top.findNode("bnName").text = bn + "   ·   " + UCase(section)
     m.top.findNode("bnNow").text = AnyToStr(r.program.title)
     timeLine = clockText(r.program.start) + " – " + clockText(r.program.end)
     if AnyToStr(r.program.show) <> "" and LCase(AnyToStr(r.program.show)) <> LCase(AnyToStr(r.program.title)) then timeLine = timeLine + "   ·   " + AnyToStr(r.program.show)
@@ -660,7 +948,9 @@ function clockText(epoch as Dynamic) as String
 end function
 
 sub showStatic()
+    onStaticTick()
     m.static.visible = true
+    m.staticTimer.control = "start"
     if m.fastChannels <> invalid then
         m.staticCh.text = "CH " + Pad2(m.fastIndex + 1)
         m.staticCh.visible = true
@@ -668,24 +958,63 @@ sub showStatic()
 end sub
 
 sub hideStatic()
+    m.staticTimer.control = "stop"
     m.static.visible = false
     m.staticCh.visible = false
+end sub
+
+' Tuning noise: one small snow texture (tools/tv_noise.swift) shown twice at 4x / 2x and jumped to random
+' offsets every tick, so it reads as live snow; a bright band rolls down the picture like a tuner losing
+' vertical hold, with the odd tear line and a slight brightness flicker.
+sub onStaticTick()
+    m.noiseA.translation = [-Rnd(640), -Rnd(360)]
+    m.noiseB.translation = [-Rnd(640), -Rnd(360)]
+    m.rollY = m.rollY + 17 + Rnd(10)
+    if m.rollY > 760 then m.rollY = -120
+    m.rollBand.translation = [0, m.rollY]
+    m.rollDark.translation = [0, m.rollY + 120]
+    m.tearLine.visible = (Rnd(5) = 1)
+    if m.tearLine.visible then m.tearLine.translation = [0, Rnd(720)]
+    m.static.opacity = 0.82 + Rnd(18) / 100.0
 end sub
 
 ' ---------------------------------------------------------------- picture-in-picture ads
 ' Roku has one video decoder, so the ad is a silent 10 fps flip-book of sprite sheets made by the CDN.
 sub startPip(pod as Object)
-    m.pipPod = []
+    ' Each PIP ad must play to its end: never one longer than what is left of the title, and a new
+    ' break while one is still showing is queued behind it instead of replacing it.
+    left = AnyToNum(m.video.duration) - m.video.position - 2
+    queued = 0
+    if m.pipActive then
+        for i = m.pipIndex to m.pipPod.Count() - 1
+            queued = queued + pipLen(m.pipPod[i])
+        end for
+        queued = queued - pipElapsed()
+    else
+        m.pipPod = []
+        m.pipIndex = 0
+    end if
+    added = 0
     for each ad in pod
-        if ad.pip <> invalid and ad.pip.sheets <> invalid and ad.pip.sheets.Count() > 0 then m.pipPod.Push(ad)
+        if ad.pip <> invalid and ad.pip.sheets <> invalid and ad.pip.sheets.Count() > 0 then
+            if AnyToNum(m.video.duration) <= 0 or queued + pipLen(ad) <= left then
+                m.pipPod.Push(ad)
+                queued = queued + pipLen(ad)
+                added = added + 1
+            end if
+        end if
     end for
-    if m.pipPod.Count() = 0 then return
-    m.pipIndex = 0
+    if added = 0 or m.pipActive then return
     showPipAd()
 end sub
 
+function pipLen(ad as Object) as Float
+    return AnyToNum(ad.pip.frames) / AnyToNum(ad.pip.fps)
+end function
+
 sub showPipAd()
     ad = m.pipPod[m.pipIndex]
+    m.pipSkipAfter = AnyToNum(ad.skipAfter)
     meta = ad.pip
     scale = Sqr(m.pipSize / 100.0)                 ' % of screen AREA -> edge scale
     w = Int(1280 * scale)
@@ -701,32 +1030,65 @@ sub showPipAd()
     m.top.findNode("pipBg").width = w
     m.top.findNode("pipBg").height = h
     m.pipClip.clippingRect = [0, 0, w, h]
-    m.pipName.translation = [w - 400, -24]
     m.pipName.text = "Advertisement  ·  " + AnyToStr(ad.name)
-    m.pipSheets.removeChildrenIndex(m.pipSheets.getChildCount(), 0)
-    m.pipPosters = []
-    cols = Int(AnyToNum(meta.cols))
-    rows = Int(AnyToNum(meta.rows))
-    for each url in meta.sheets
-        p = m.pipSheets.createChild("Poster")
-        p.width = cols * w
-        p.height = rows * h
-        p.loadDisplayMode = "scaleToFill"
-        p.uri = url
-        p.visible = false
-        m.pipPosters.Push(p)
+    m.pipName.translation = [w - 400, -24]
+    ' Only a few sheets are loaded at a time (each is a 1920x1080 texture, about 8 MB; a 60 s ad has 67).
+    ' Loading them all at once overflowed the Roku's graphics memory, which then dropped and reloaded
+    ' sheets mid-ad: black and skipped frames. The previous ad's sheets stay on screen until this one's
+    ' first sheet has loaded, so a pod never flashes black between ads.
+    for each k in m.pipSlots
+        m.pipOld.Push(m.pipSlots[k])
     end for
+    m.pipSlots = {}
+    m.pipHoldStart = -1
     m.pipFrameNo = 0
-    m.pipTimer.duration = 1.0 / AnyToNum(meta.fps)
+    m.pipStarted = false
+    m.pipWait = 0
+    m.pipTimer.duration = 0.05                     ' ticks only sample the clock; frames follow real time
     m.subBottom = 720 - h - 70                     ' keep subtitles clear of the PIP window
     m.cueShown = -1
-    drawPipFrame()
-    m.pip.visible = true
+    pipLoadSheets(0)
+    m.pip.visible = (m.pipOld.Count() > 0)          ' a first ad appears once its first sheet is ready
     m.pipActive = true
     m.pipTimer.control = "start"
-    m.tasks.Push(ApiPost("/api/track", { event: "impression", adId: ad.id, titleId: AnyToStr(m.req.id) }))
-    m.adsServed = m.adsServed + 1
+    m.pipSkipAfter = AnyToNum(ad.skipAfter)
+    m.pipQuart = 0
+    m.pipCount.text = "AD"
+    m.skipBox.visible = false
 end sub
+
+' Keep sheets first to first + 2 loaded (6 s ahead), plus first - 1 until the new one shows and drop the ones before them.
+sub pipLoadSheets(first as Integer)
+    meta = m.pipMeta
+    n = meta.sheets.Count()
+    old = []
+    for each k in m.pipSlots
+        if Val(k) < first - 1 then old.Push(k)          ' keep the one before: it shows while the next loads
+    end for
+    for each k in old
+        m.pipSheets.removeChild(m.pipSlots[k])
+        m.pipSlots.Delete(k)
+    end for
+    for i = first to first + 2
+        if i < n and m.pipSlots[i.ToStr()] = invalid then
+            p = m.pipSheets.createChild("Poster")
+            p.width = Int(AnyToNum(meta.cols)) * m.pipW
+            p.height = Int(AnyToNum(meta.rows)) * m.pipH
+            p.loadWidth = Int(AnyToNum(meta.cols)) * Int(AnyToNum(meta.frameWidth))     ' decode at file size, once
+            p.loadHeight = Int(AnyToNum(meta.rows)) * Int(AnyToNum(meta.frameHeight))
+            p.loadDisplayMode = "scaleToFill"
+            p.visible = false
+            p.uri = meta.sheets[i]
+            m.pipSlots[i.ToStr()] = p
+        end if
+    end for
+end sub
+
+function pipSheetReady(sheet as Integer) as Boolean
+    p = m.pipSlots[sheet.ToStr()]
+    if p = invalid then return false
+    return p.loadStatus = "ready" or p.loadStatus = "failed"
+end function
 
 sub drawPipFrame()
     meta = m.pipMeta
@@ -734,43 +1096,118 @@ sub drawPipFrame()
     cols = Int(AnyToNum(meta.cols))
     sheet = Int(m.pipFrameNo / per)
     idx = m.pipFrameNo MOD per
-    for k = 0 to m.pipPosters.Count() - 1
-        m.pipPosters[k].visible = (k = sheet)
-    end for
-    if sheet < m.pipPosters.Count() then
-        m.pipPosters[sheet].translation = [-(idx MOD cols) * m.pipW, -Int(idx / cols) * m.pipH]
+    cur = m.pipSlots[sheet.ToStr()]
+    if cur <> invalid then
+        cur.translation = [-(idx MOD cols) * m.pipW, -Int(idx / cols) * m.pipH]
+        cur.visible = true
+        for each k in m.pipSlots                    ' hide the others only once this one is showing
+            if m.pipSlots[k] <> invalid and Val(k) <> sheet then m.pipSlots[k].visible = false
+        end for
     end if
     remain = (AnyToNum(meta.frames) - m.pipFrameNo) / AnyToNum(meta.fps)
     if remain < 0 then remain = 0
     label = "AD  " + FmtTime(remain + 0.99)
     if m.pipPod.Count() > 1 then label = "AD " + AnyToStr(m.pipIndex + 1) + "/" + AnyToStr(m.pipPod.Count()) + "  " + FmtTime(remain + 0.99)
     m.pipCount.text = label
+    if m.pipSkipAfter > 0 then
+        ' skip chip just left of the PIP window, aligned with its bottom edge
+        m.skipBox.translation = [m.pip.translation[0] - 262, m.pip.translation[1] + m.pipH - 46]
+        m.skipBox.visible = true
+        showSkipState(m.pipSkipAfter - pipElapsed())
+    else
+        m.skipBox.visible = false
+    end if
 end sub
 
 sub onPipTick()
     if not m.pipActive then return
-    m.pipFrameNo = m.pipFrameNo + 1
-    if m.pipFrameNo >= Int(AnyToNum(m.pipMeta.frames)) then
-        ad = m.pipPod[m.pipIndex]
-        m.tasks.Push(ApiPost("/api/track", { event: "complete", adId: ad.id, titleId: AnyToStr(m.req.id) }))
-        m.pipIndex = m.pipIndex + 1
-        if m.pipIndex < m.pipPod.Count() then
-            showPipAd()
-        else
-            stopPip()
-        end if
+    if not m.pipStarted then
+        ' wait for the first sheet (up to 5 s) before the ad counts as shown
+        m.pipWait = m.pipWait + 1
+        if not pipSheetReady(0) and m.pipWait * m.pipTimer.duration < 5 then return
+        for each p in m.pipOld
+            m.pipSheets.removeChild(p)
+        end for
+        m.pipOld = []
+        m.pipStarted = true
+        m.pip.visible = true
+        m.pipWait = 0
+        m.pipClock = CreateObject("roTimespan")
+        m.pipClock.Mark()
+        m.pipPausedMs = 0
+        m.pipHoldStart = -1
+        drawPipFrame()
+        trackAd(m.pipPod[m.pipIndex], "impression")
+        m.adsServed = m.adsServed + 1
         return
     end if
+    ' The frame comes from the clock, not from counting ticks: the Roku fires timers late while video
+    ' plays, and counting ticks made ads run at about half speed. A late tick skips frames instead.
+    now = m.pipClock.TotalMilliseconds()
+    per = Int(AnyToNum(m.pipMeta.perSheet))
+    fps = AnyToNum(m.pipMeta.fps)
+    if m.pipHoldStart >= 0 then
+        ' waiting for a sheet: the last frame stays up and the ad clock stops (2 s at most), never black
+        if not pipSheetReady(m.pipHoldSheet) and now - m.pipHoldStart < 2000 then return
+        m.pipPausedMs = m.pipPausedMs + (now - m.pipHoldStart)
+        m.pipHoldStart = -1
+    end if
+    nxt = Int((now - m.pipPausedMs) * fps / 1000)
+    if nxt <= m.pipFrameNo then return
+    if nxt > Int(AnyToNum(m.pipMeta.frames)) then nxt = Int(AnyToNum(m.pipMeta.frames))
+    sheet = Int(nxt / per)
+    if sheet <> Int(m.pipFrameNo / per) and nxt < Int(AnyToNum(m.pipMeta.frames)) then
+        pipLoadSheets(sheet)
+        if not pipSheetReady(sheet) then
+            m.pipHoldStart = now
+            m.pipHoldSheet = sheet
+            return
+        end if
+    end if
+    m.pipFrameNo = nxt
+    if m.pipFrameNo >= Int(AnyToNum(m.pipMeta.frames)) then
+        trackAd(m.pipPod[m.pipIndex], "complete")
+        nextPip()
+        return
+    end if
+    q = nextQuartile(m.pipQuart, pipElapsed(), AnyToNum(m.pipMeta.frames) / AnyToNum(m.pipMeta.fps))
+    if q <> m.pipQuart then
+        m.pipQuart = q
+        trackAd(m.pipPod[m.pipIndex], m.quartEvent)
+    end if
     drawPipFrame()
+end sub
+
+sub nextPip()
+    m.pipIndex = m.pipIndex + 1
+    if m.pipIndex < m.pipPod.Count() then
+        showPipAd()
+    else
+        stopPip()
+    end if
+end sub
+
+function pipElapsed() as Float
+    if m.pipMeta = invalid then return 0
+    return m.pipFrameNo / AnyToNum(m.pipMeta.fps)
+end function
+
+sub skipPip()
+    trackAd(m.pipPod[m.pipIndex], "skip", pipElapsed())
+    nextPip()
 end sub
 
 sub stopPip()
     m.pipTimer.control = "stop"
     m.pipActive = false
     m.pip.visible = false
+    m.skipBox.visible = false
+    m.skipBox.translation = [1004, 608]
     m.subBottom = 650
     m.cueShown = -1
     if m.pipSheets <> invalid then m.pipSheets.removeChildrenIndex(m.pipSheets.getChildCount(), 0)
+    m.pipSlots = {}
+    m.pipOld = []
 end sub
 
 ' ---------------------------------------------------------------- stats for nerds
@@ -785,6 +1222,41 @@ sub toggleStats()
         m.statsTimer.control = "stop"
     end if
 end sub
+
+function fmtMB(bytes as Dynamic) as String
+    return AnyToStr(Int(AnyToNum(bytes) / 1048576 + 0.5)) + " MB"
+end function
+
+' CPU and memory of this app: from the Roku's developer ECP, read by the CDN (cdn/devperf.py) and returned
+' with /api/stats/client. Without it (simulator, dev mode off) memory falls back to roAppMemoryMonitor.
+function PerfRows() as Object
+    out = { cpu: "n/a", mem: "n/a", tex: "n/a" }
+    p = m.perf
+    s = invalid
+    if p <> invalid then s = p.sample
+    if s <> invalid then
+        out.cpu = AnyToStr(s.cpu) + " %   (user " + AnyToStr(s.user) + "  ·  sys " + AnyToStr(s.sys) + ")"
+        if p.peak <> invalid and p.peak.cpu <> invalid then out.cpu = out.cpu + "   ·   peak " + AnyToStr(p.peak.cpu) + " %"
+        out.mem = fmtMB(s.used) + " / " + fmtMB(s.limit)
+        if AnyToNum(s.limit) > 0 then out.mem = out.mem + "  (" + AnyToStr(Int(AnyToNum(s.used) * 100 / AnyToNum(s.limit))) + " %)"
+        out.mem = out.mem + "   ·   anon " + fmtMB(s.anon) + "  ·  file " + fmtMB(s.file)
+        if AnyToNum(s.texMax) > 0 then
+            out.tex = fmtMB(s.tex) + " / " + fmtMB(s.texMax) + "  (" + AnyToStr(Int(AnyToNum(s.tex) * 100 / AnyToNum(s.texMax))) + " %)   textures"
+        end if
+    else
+        if p <> invalid and AnyToStr(p.state) = "unavailable" then out.cpu = "n/a   (no developer ECP on this device)"
+        if p <> invalid and AnyToStr(p.state) = "inactive" then out.cpu = "n/a   (" + AnyToStr(p.note) + ")"
+        am = m.global.appMem
+        if am <> invalid and am.limitPercent <> invalid then
+            out.mem = AnyToStr(am.limitPercent) + " % of limit"
+            if am.availableKB <> invalid then out.mem = out.mem + "   ·   " + AnyToStr(Int(AnyToNum(am.availableKB) / 1024)) + " MB free"
+            out.mem = out.mem + "  (app)"
+        end if
+    end if
+    am = m.global.appMem
+    if am <> invalid and am.warning <> invalid then out.mem = out.mem + "   ·   LOW MEMORY: " + AnyToStr(am.warning)
+    return out
+end function
 
 function fmtRate(bps as Dynamic) as String
     b = AnyToNum(bps)
@@ -818,7 +1290,8 @@ sub onStatsTick()
     ' --- resolution / codecs (device first, CDN file info as fallback)
     res = "n/a"
     seg = v.streamingSegment
-    if seg <> invalid and seg.width <> invalid and AnyToNum(seg.width) > 0 then res = AnyToStr(seg.width) + "×" + AnyToStr(seg.height) + "  (device)"
+    vl = VideoLevel()
+    if vl.height > 0 and vl.width > 0 then res = AnyToStr(vl.width) + "×" + AnyToStr(vl.height) + "  (" + vl.src + ")"
     if res = "n/a" and media <> invalid and media.width <> invalid then
         res = AnyToStr(media.width) + "×" + AnyToStr(media.height)
         if media.fps <> invalid then res = res + "  ·  " + AnyToStr(media.fps) + " fps"
@@ -836,10 +1309,35 @@ sub onStatsTick()
     if media <> invalid and media.container <> invalid and UCase(AnyToStr(media.container)) <> fmt then fmt = fmt + "  ·  " + AnyToStr(media.container)
     if fmt = "MP4" or fmt = "MKV  ·  Matroska" then fmt = fmt + "  (progressive)"
     if fmt = "HLS" then fmt = "HLS  (adaptive segments)"
+    if Left(fmt, 3) = "HLS" and m.mode = "content" then fmt = "HLS  ·  fMP4 segments"
+    ' --- adaptive ladder: levels on the CDN and the one playing now
+    ladder = "n/a"
+    ad = invalid
+    if m.pb <> invalid and m.mode = "content" then ad = m.pb.adaptive
+    if ad <> invalid and ad.levels <> invalid and ad.levels.Count() > 0 then
+        ladder = ""
+        nowH = vl.height
+        for each lv in ad.levels
+            if ladder <> "" then ladder = ladder + " "
+            if nowH > 0 and AnyToNum(lv.height) = nowH then
+                ladder = ladder + "[" + AnyToStr(lv.height) + "p]"
+            else
+                ladder = ladder + AnyToStr(lv.height) + "p"
+            end if
+        end for
+        if nowH = 0 then
+            ladder = ladder + "   ·   player picks by throughput"
+        else if vl.src = "CDN" then
+            ladder = ladder + "  (CDN)"
+        end if
+    else if ad <> invalid and ad.preparing <> invalid then
+        ladder = "single file now  ·  ladder " + AnyToStr(ad.preparing.state)
+        if AnyToNum(ad.preparing.progress) > 0 then ladder = ladder + " " + AnyToStr(Int(AnyToNum(ad.preparing.progress) * 100)) + "%"
+    end if
 
     ' --- bitrates
     rendition = "n/a"
-    if seg <> invalid and seg.segBitrateBps <> invalid and AnyToNum(seg.segBitrateBps) > 0 then rendition = fmtRate(seg.segBitrateBps) + "  (device)"
+    if vl.bps > 0 then rendition = fmtRate(vl.bps) + "  (" + vl.src + ")"
     if rendition = "n/a" and media <> invalid and media.avgBitrate <> invalid then rendition = fmtRate(media.avgBitrate) + " avg  (CDN)"
     thr = "n/a"
     si = v.streamInfo
@@ -857,9 +1355,7 @@ sub onStatsTick()
     end if
 
     ' --- buffer & stalls
-    buf = "n/a"
-    bs = v.bufferingStatus
-    if bs <> invalid and bs.percentage <> invalid then buf = AnyToStr(bs.percentage) + "%"
+    buf = BufferText()
     stall = m.stallMs
     if m.stallStart >= 0 then stall = stall + (m.statsClock.TotalMilliseconds() - m.stallStart)
     buf = buf + "   ·   rebuffers " + AnyToStr(m.rebuffers) + " (" + Str(Int(stall / 100) / 10.0).Trim() + " s)"
@@ -879,19 +1375,24 @@ sub onStatsTick()
         ads = "break between programmes   ·   served " + AnyToStr(m.adsServed)
     else if m.req.mode <> "live" then
         nxt = invalid
+        nxtFmt = ""
         for each b in m.midrolls
-            if not b.done and (nxt = invalid or b.offset < nxt) then nxt = b.offset
+            if not b.done and (nxt = invalid or b.offset < nxt) then
+                nxt = b.offset
+                nxtFmt = UCase(AnyToStr(b.format))
+            end if
         end for
         ads = UCase(m.adFormat)
-        if nxt <> invalid then ads = ads + "   ·   next " + FmtTime(nxt) else ads = ads + "   ·   no more breaks"
+        if nxt <> invalid then ads = ads + "   ·   next " + FmtTime(nxt) + " " + nxtFmt else ads = ads + "   ·   no more breaks"
         ads = ads + "   ·   served " + AnyToStr(m.adsServed)
     end if
     subs = "off"
     if m.subIndex >= 0 and m.subIndex < m.subTracks.Count() then subs = AnyToStr(m.subTracks[m.subIndex].label) + "  (" + AnyToStr(m.cues.Count()) + " cues)"
     if m.subTracks.Count() = 0 then subs = "none"
 
-    keys = ["RESOLUTION", "CODECS", "FORMAT", "BITRATE", "THROUGHPUT", "BUFFER", "STARTUP", "SOURCE", "PLAYBACK", "ADS", "SUBTITLES"]
-    vals = [res, codecs, fmt, rendition, thr, buf, startup, src, posTxt, ads, subs]
+    pf = PerfRows()
+    keys = ["RESOLUTION", "CODECS", "FORMAT", "ADAPTIVE", "BITRATE", "THROUGHPUT", "BUFFER", "STARTUP", "SOURCE", "PLAYBACK", "ADS", "SUBTITLES", "CPU", "MEMORY", "GRAPHICS"]
+    vals = [res, codecs, fmt, ladder, rendition, thr, buf, startup, src, posTxt, ads, subs, pf.cpu, pf.mem, pf.tex]
     m.statsKeys.text = JoinArr(keys, Chr(10))
     m.statsVals.text = JoinArr(vals, Chr(10))
 
@@ -918,6 +1419,7 @@ sub onClientStats(ev as Object)
     r = ev.getData()
     m.pingMs = Int(m.statsClock.TotalMilliseconds() - m.pingStart)
     m.cdnStream = invalid
+    if r <> invalid then m.perf = r.perf
     if r = invalid or r.streams = invalid then return
     url = ""
     if m.video.content <> invalid then url = AnyToStr(m.video.content.url)
@@ -927,6 +1429,25 @@ sub onClientStats(ev as Object)
             exit for
         end if
     end for
+    ' HLS: the furthest NEXUS segment the CDN has sent this TV (buffer fallback for players that don't report)
+    m.cdnHlsEnd = -1
+    lvlH = 0
+    newest = 1000000.0
+    rx = CreateObject("roRegex", "/hls/.*seg(\d+)\.m4s", "")
+    rxl = CreateObject("roRegex", "/hls/[^/]+/(\d+)p/seg", "")
+    ' the most recently sent video segment: its level, and where the download has got to
+    ' (newest, not furthest: a seek or resume can leave segments far ahead from a minute ago)
+    for each st in r.streams
+        res = AnyToStr(st.resource)
+        ml = rxl.Match(res)
+        mt = rx.Match(res)
+        if ml.Count() > 1 and mt.Count() > 1 and AnyToNum(st.last) < newest then
+            newest = AnyToNum(st.last)
+            lvlH = Int(Val(ml[1]))
+            m.cdnHlsEnd = Val(mt[1]) * 6.0
+        end if
+    end for
+    if lvlH > 0 then m.cdnLevelH = lvlH              ' keep the last level seen once the player stops fetching
     if m.cdnStream = invalid and r.streams.Count() > 0 then
         for each st in r.streams
             if st.kind = "video" or st.kind = "live" or st.kind = "ad" then
@@ -1137,3 +1658,149 @@ sub playNext()
     r.AddReplace("position", 0)
     m.top.request = r
 end sub
+
+' ---------------------------------------------------------------- network buffer + Wi-Fi telemetry
+sub resetNet()
+    m.segs = []
+    m.bufEnd = -1
+    m.lastSegH = 0
+    m.switches = 0
+    m.netSent = 0
+    m.lastNetInfo = -100000
+end sub
+
+' One HLS segment finished downloading. Roku reports its size and download time, so we know the
+' real Wi-Fi speed per segment, and how far ahead of the playhead the player has buffered.
+sub onSegment()
+    d = m.video.downloadedSegment
+    if d = invalid then return
+    st = AnyToNum(d.SegStartTime)
+    dur = 6.0
+    url = AnyToStr(d.SegUrl)
+    rx = CreateObject("roRegex", "seg(\d+)\.m4s", "")
+    mt = rx.Match(url)
+    if mt.Count() > 1 then
+        st = (Val(mt[1]) - 1) * dur                ' NEXUS ladders: 6 s segments, numbered from 1
+    else if st > 100000 then
+        st = st / 1000                              ' some players report milliseconds
+    end if
+    segType = Int(AnyToNum(d.SegType))              ' 0 muxed, 1 audio, 2 video, 3 captions
+    isAudio = (segType = 1 or Instr(1, url, "/audio/") > 0)
+    if not isAudio and (st + dur > m.bufEnd or st + dur < m.video.position) then m.bufEnd = st + dur
+    h = Int(AnyToNum(d.Height))
+    if isAudio then h = 0
+    if h > 0 and m.lastSegH > 0 and h <> m.lastSegH then m.switches = m.switches + 1
+    if h > 0 then m.lastSegH = h
+    if m.segs.Count() < 40 then
+        m.segs.Push({ "seq": AnyToNum(d.SegSequence), "bytes": AnyToNum(d.SegSize), "ms": AnyToNum(d.DownloadDuration),
+                      "bps": AnyToNum(d.SegBitrateBps), "height": h, "start": st, "type": segType, "audio": isAudio, "status": AnyToStr(d.Status) })
+    end if
+end sub
+
+' seconds of video downloaded ahead of the playhead (HLS only; -1 = unknown)
+function BufferAhead() as Float
+    if m.bufEnd < 0 then return -1
+    a = m.bufEnd - m.video.position
+    if a < 0 then a = 0
+    return a
+end function
+
+function BufferText() as String
+    v = m.video
+    bs = v.bufferingStatus
+    if v.state = "buffering" and bs <> invalid and bs.percentage <> invalid then return "refilling  " + AnyToStr(bs.percentage) + "%"
+    a = BufferAhead()
+    if a >= 0 then return Str(Int(a * 10) / 10.0).Trim() + " s ahead  (network, device)"
+    ' single files: Roku reports no level; the CDN knows how far into the file it has sent
+    fmt = ""
+    if v.content <> invalid then fmt = LCase(AnyToStr(v.content.streamFormat))
+    st = m.cdnStream
+    if (fmt = "mp4" or fmt = "mkv") and st <> invalid and AnyToNum(st.size) > 0 and AnyToNum(v.duration) > 0 then
+        a = AnyToNum(st.pos) / AnyToNum(st.size) * AnyToNum(v.duration) - AnyToNum(v.position)
+        if a < 0 then a = 0
+        return Str(Int(a * 10) / 10.0).Trim() + " s ahead  (CDN estimate)"
+    end if
+    if fmt = "hls" and m.cdnHlsEnd <> invalid and m.cdnHlsEnd > 0 then
+        a = m.cdnHlsEnd - AnyToNum(v.position)
+        if a < 0 then a = 0
+        return Str(Int(a * 10) / 10.0).Trim() + " s ahead  (CDN estimate)"
+    end if
+    if fmt = "hls" and m.statsClock.TotalMilliseconds() - m.playStartMs > 15000 then return "not reported by this player"
+    if fmt = "hls" then return "measuring…"
+    return "n/a"
+end function
+
+' Every 5 s while the player is open: what the TV sees on its Wi-Fi -> CDN Monitor tab
+sub sendTelemetry(final = "" as Dynamic)
+    if m.req = invalid then return
+    isFinal = (type(final) = "roString" or type(final) = "String")
+    if not isFinal and (m.mode = "closing" or m.mode = "done" or m.mode = "idle") then
+        m.netTimer.control = "stop"
+        return
+    end if
+    v = m.video
+    t = { "device": m.global.viewerId, "name": AnyToStr(m.global.viewerName), "mode": m.mode, "state": AnyToStr(v.state),
+          "position": AnyToNum(v.position), "duration": AnyToNum(v.duration), "rebuffers": m.rebuffers, "ttffms": m.ttff,
+          "switches": m.switches, "bufferahead": BufferAhead(), "segments": m.segs }
+    if isFinal then
+        if final <> "" then t["state"] = final
+    end if
+    stall = m.stallMs
+    if m.stallStart >= 0 then stall = stall + (m.statsClock.TotalMilliseconds() - m.stallStart)
+    t["stallms"] = stall
+    if v.content <> invalid then
+        t["format"] = AnyToStr(v.content.streamFormat)
+        t["title"] = AnyToStr(v.content.title)
+        t["url"] = AnyToStr(v.content.url)
+    end if
+    bs = v.bufferingStatus
+    if bs <> invalid and bs.percentage <> invalid then t["bufferpct"] = AnyToNum(bs.percentage)
+    lv = VideoLevel()
+    t["height"] = lv.height
+    t["width"] = lv.width
+    t["levelbps"] = lv.bps
+    si = v.streamInfo
+    if si <> invalid then
+        t["measuredbps"] = AnyToNum(si.measuredBitrate)
+        t["streambps"] = AnyToNum(si.streamBitrate)
+        if si.isUnderrun <> invalid then t["underrun"] = (si.isUnderrun = true)
+    end if
+    ' the Wi-Fi link itself, every 30 s (SSID, band / protocol, signal, quality)
+    now = m.statsClock.TotalMilliseconds()
+    if now - m.lastNetInfo > 30000 then
+        m.lastNetInfo = now
+        if FindMemberFunction(m.di, "GetConnectionInfo") <> invalid then t["net"] = m.di.GetConnectionInfo()
+        t["model"] = m.di.GetModel()
+        if FindMemberFunction(m.di, "GetModelDisplayName") <> invalid then t["modelname"] = m.di.GetModelDisplayName()
+        if FindMemberFunction(m.di, "GetOSVersion") <> invalid then t["os"] = m.di.GetOSVersion()
+        if FindMemberFunction(m.di, "GetLinkStatus") <> invalid then t["link"] = m.di.GetLinkStatus()
+    end if
+    m.segs = []
+    m.netTask = ApiPost("/api/telemetry", t)
+end sub
+
+' The HLS level playing now. With audio as its own rendition, streamingSegment can describe the
+' audio segment (no size), so fall back to the last downloaded video segment and the ladder's bit rate.
+function VideoLevel() as Object
+    out = { height: 0, width: 0, bps: 0, src: "device" }
+    seg = m.video.streamingSegment
+    if seg <> invalid and AnyToNum(seg.height) > 0 then
+        out.height = Int(AnyToNum(seg.height))
+        out.width = Int(AnyToNum(seg.width))
+        out.bps = AnyToNum(seg.segBitrateBps)
+    else if m.lastSegH > 0 then
+        out.height = m.lastSegH
+    else if m.cdnLevelH <> invalid and m.cdnLevelH > 0 then
+        out.height = m.cdnLevelH                    ' the level the CDN is sending this TV
+        out.src = "CDN"
+    end if
+    if out.height > 0 and m.pb <> invalid and m.pb.adaptive <> invalid and m.pb.adaptive.levels <> invalid then
+        for each lv in m.pb.adaptive.levels
+            if Int(AnyToNum(lv.height)) = out.height then
+                if out.width = 0 then out.width = Int(AnyToNum(lv.width))
+                if out.bps = 0 or out.bps < 400000 then out.bps = AnyToNum(lv.bandwidth)
+            end if
+        end for
+    end if
+    return out
+end function

@@ -10,10 +10,12 @@ Claude Desktop (claude_desktop_config.json):
 """
 import json
 import sys
+import time
 import urllib.error
 import urllib.request
 
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8787/mcp"
+RETRY_SECONDS = 30      # ride out a CDN restart (a few seconds) instead of failing the client's request
 session = ""
 
 
@@ -28,12 +30,28 @@ def post(line):
         return r.read().decode("utf-8") if r.status != 202 else ""
 
 
+def post_retrying(line):
+    """POST, retrying while the CDN is unreachable (e.g. restarting). HTTP errors are not retried."""
+    deadline = time.time() + RETRY_SECONDS
+    delay = 0.5
+    while True:
+        try:
+            return post(line)
+        except urllib.error.HTTPError:
+            raise
+        except (urllib.error.URLError, OSError):
+            if time.time() + delay > deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 4)
+
+
 for raw in sys.stdin:
     raw = raw.strip()
     if not raw:
         continue
     try:
-        out = post(raw)
+        out = post_retrying(raw)
     except (urllib.error.URLError, OSError) as e:
         try:
             mid = json.loads(raw).get("id")
@@ -42,7 +60,8 @@ for raw in sys.stdin:
         if mid is None:
             continue
         out = json.dumps({"jsonrpc": "2.0", "id": mid, "error": {
-            "code": -32000, "message": f"NEXUS CDN not reachable at {URL} ({e}). Start it with: python3 cdn/server.py"}})
+            "code": -32000, "message": f"NEXUS CDN not reachable at {URL} after {RETRY_SECONDS} s ({e}). "
+                                       "Start it with: python3 cdn/server.py"}})
     if out:
         sys.stdout.write(out.strip() + "\n")
         sys.stdout.flush()

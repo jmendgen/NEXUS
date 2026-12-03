@@ -119,7 +119,7 @@ end sub
 sub render(it as Object)
     m.top.findNode("kind").text = UCase(AnyToStr(it.type))
     m.title.text = AnyToStr(it.title)
-    m.top.findNode("meta").text = MetaLine(it)
+    SetMeta(m.top.findNode("meta"), it)
     m.top.findNode("genres").text = UCase(JoinArr(it.genres, "  ·  "))
     m.top.findNode("desc").text = AnyToStr(it.description)
     m.top.findNode("poster").uri = AnyToStr(it.poster)

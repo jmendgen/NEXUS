@@ -1,16 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Retro TV: FAST channels with an electronic programme guide (EPG).
+<!-- Retro TV / Nexus TV / Trailer+: FAST channels with an electronic programme guide (EPG).
      Channels are scheduled by the NEXUS CDN from public-domain Internet Archive video. -->
 <component name="RetroView" extends="Group">
   <interface>
     <field id="selected" type="assocarray" alwaysNotify="true"/>
+    <!-- the same guide drives Retro TV and Nexus TV -->
+    <field id="api" type="string" value="/api/fast"/>
+    <field id="section" type="string" value="Retro TV"/>
+    <field id="subtitle" type="string" value="FREE CLASSIC CHANNELS  ·  PUBLIC DOMAIN  ·  INTERNET ARCHIVE"/>
+    <field id="accent" type="string" value="0xD9822BFF"/>
+    <!-- guide window: span seconds wide, ruler marks every step seconds (Trailer+: 20 minutes, every 5) -->
+    <field id="span" type="integer" value="7200"/>
+    <field id="step" type="integer" value="1800"/>
     <function name="focusIn"/>
     <function name="onShow"/>
   </interface>
   <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
   <script type="text/brightscript" uri="RetroView.brs"/>
   <children>
-    <Rectangle translation="[40,44]" width="36" height="4" color="0xD9822BFF"/>
+    <Rectangle id="headAccent" translation="[40,44]" width="36" height="4" color="0xD9822BFF"/>
     <Label id="head" translation="[40,56]" width="500" color="0xE8DFCFFF" text="Retro TV"/>
     <Label id="sub" translation="[40,104]" width="700" color="0xA39883FF" text="FREE CLASSIC CHANNELS  ·  PUBLIC DOMAIN  ·  INTERNET ARCHIVE"/>
     <Label id="clock" translation="[684,62]" width="300" horizAlign="right" color="0xE8DFCFFF"/>
@@ -20,12 +28,13 @@
       <Rectangle width="944" height="112" color="0x2A2620FF"/>
       <Rectangle id="infoAccent" width="8" height="112" color="0xD9822BFF"/>
       <Label id="chNum" translation="[24,14]" width="90" height="84" vertAlign="center" horizAlign="center" color="0xE8DFCFFF"/>
-      <Label id="chName" translation="[130,12]" width="560" color="0xA39883FF"/>
+      <Label id="chName" translation="[130,12]" width="495" color="0xA39883FF"/>
       <Label id="nowTitle" translation="[130,34]" width="600" color="0xE8DFCFFF"/>
       <Label id="nowTime" translation="[130,70]" width="240" color="0xC8A45CFF"/>
       <Poster id="pbBg" translation="[300,77]" width="300" height="5" uri="pkg:/images/solid.png" loadDisplayMode="scaleToFill" blendColor="0x4A4238FF"/>
       <Poster id="pb" translation="[300,77]" width="1" height="5" uri="pkg:/images/solid.png" loadDisplayMode="scaleToFill" blendColor="0xD9822BFF"/>
       <Label id="nextTitle" translation="[640,12]" width="290" wrap="true" maxLines="3" color="0xA39883FF"/>
+      <Poster id="nextSpark" translation="[640,15]" width="13" height="13" uri="pkg:/images/spark.png" blendColor="0xC8A45CFF" visible="false"/>
       <Label id="okHint" translation="[640,82]" width="290" horizAlign="right" color="0x6F6657FF" text="OK  WATCH LIVE"/>
     </Group>
 
