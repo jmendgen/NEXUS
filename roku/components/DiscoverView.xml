@@ -16,7 +16,7 @@
       itemSize="[140,250]" itemSpacing="[24,26]" numColumns="6" numRows="2"
       drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus"/>
     <Label id="empty" translation="[40,300]" width="940" horizAlign="center" color="0xA39883FF" visible="false"/>
-    <DirectorView id="dirView" translation="[0,196]" visible="false"/>
+    <DirectorView id="dirView" translation="[0,186]" visible="false"/>
     <!-- dropdown (drawn on top) -->
     <Group id="dropdown" visible="false">
       <Rectangle id="ddBg" width="210" height="340" color="0x2A2620FF"/>

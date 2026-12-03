@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Trailer+: rows of trailer cards (For You, Want to see, New this week, genres, Series, Docs, Classics).
+     Current trailers open in the YouTube app; public-domain classics play here. -->
+<component name="TrailersView" extends="Group">
+  <interface>
+    <field id="selected" type="assocarray" alwaysNotify="true"/>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="TrailersView.brs"/>
+  <children>
+    <Group id="hero">
+      <Poster id="heroBg" translation="[344,0]" width="680" height="383" loadWidth="680" loadHeight="383" loadDisplayMode="scaleToZoom"/>
+      <Poster translation="[344,0]" width="460" height="383" uri="pkg:/images/home-fade-left.png" loadDisplayMode="scaleToFill"/>
+      <Poster translation="[344,190]" width="680" height="193" uri="pkg:/images/home-fade-bottom.png" loadDisplayMode="scaleToFill"/>
+      <Rectangle translation="[40,44]" width="36" height="4" color="0xC8A45CFF"/>
+      <Label id="kicker" translation="[88,34]" width="560" color="0xA39883FF" text="TRAILER+"/>
+      <Label id="heroTitle" translation="[40,58]" width="620" height="56" color="0xE8DFCFFF"/>
+      <Label id="heroMeta" translation="[40,116]" width="620" color="0xC8A45CFF"/>
+      <Label id="heroGenres" translation="[40,142]" width="620" color="0xA39883FF"/>
+      <!-- synopsis (first sentences of the film's Wikipedia article); when there is one the buttons move down -->
+      <Label id="heroSyn" translation="[40,168]" width="560" wrap="true" maxLines="2" lineSpacing="2" color="0xCFC6B6FF"/>
+      <!-- hero buttons: OK = the filled one, ✱ (options) = the outlined one -->
+      <Group id="chips" translation="[40,182]" visible="false">
+        <Poster id="okBg" width="180" height="34" uri="pkg:/images/btn-fill.9.png" blendColor="0xC8A45CFF"/>
+        <Poster id="okIcon" translation="[12,9]" width="16" height="16" uri="pkg:/images/glyph-yt.png" blendColor="0x1E1B17FF"/>
+        <Label id="okText" translation="[36,0]" height="34" vertAlign="center" color="0x1E1B17FF"/>
+        <Group id="wantBtn">
+          <Poster id="wantBg" width="140" height="34" uri="pkg:/images/btn-line.9.png" blendColor="0x8A806EFF"/>
+          <Poster id="wantIcon" translation="[12,9]" width="16" height="16" uri="pkg:/images/glyph-bookmark.png" blendColor="0xE8DFCFFF"/>
+          <Label id="wantText" translation="[34,0]" height="34" vertAlign="center" color="0xE8DFCFFF"/>
+          <Poster id="wantStar" translation="[130,11]" width="12" height="12" uri="pkg:/images/glyph-asterisk.png" blendColor="0xE8DFCFFF"/>
+        </Group>
+      </Group>
+      <Label id="note" translation="[40,226]" width="620" color="0xA39883FF"/>
+    </Group>
+    <RowList id="rows" translation="[40,292]" itemComponentName="TrailerCard"
+      itemSize="[984,206]" rowItemSize="[[232,166]]" rowItemSpacing="[[18,0]]" itemSpacing="[0,4]"
+      numRows="2" showRowLabel="[true]" rowLabelOffset="[[0,8]]" rowLabelColor="0xE8DFCFFF"
+      drawFocusFeedback="false" rowFocusAnimationStyle="floatingFocus" vertFocusAnimationStyle="fixedFocus"/>
+    <Label id="status" translation="[40,420]" width="940" wrap="true" color="0xA39883FF" text="Loading trailers…"/>
+
+    <!-- YouTube hand-off: the same card as Discover's "Where to watch" (screen coordinates: the view sits at x 256) -->
+    <Group id="hand" translation="[-256,0]" visible="false">
+      <Rectangle width="1280" height="720" color="0x1E1B17F2"/>
+      <Rectangle translation="[240,180]" width="800" height="360" color="0xCC0000FF"/>
+      <Rectangle translation="[240,180]" width="800" height="6" color="0xC8A45CFF"/>
+      <Rectangle translation="[276,222]" width="288" height="162" color="0x00000055"/>
+      <Poster id="hThumb" translation="[276,222]" width="288" height="162" loadWidth="480" loadHeight="270" loadDisplayMode="scaleToZoom"/>
+      <Label id="hKicker" translation="[592,222]" width="420" color="0xFFFFFFCC" text="HAND-OFF  ·  YOUTUBE"/>
+      <Label id="hTitle" translation="[592,248]" width="420" wrap="true" maxLines="2" color="0xFFFFFFFF"/>
+      <Label id="hSub" translation="[592,330]" width="420" wrap="true" maxLines="2" color="0xFFFFFFFF"/>
+      <Label id="hLink" translation="[592,388]" width="420" wrap="true" maxLines="3" color="0xFFFFFFBB"/>
+      <Rectangle translation="[592,500]" width="420" height="4" color="0x00000055"/>
+      <Rectangle id="hBar" translation="[592,500]" width="0" height="4" color="0xFFFFFFFF"/>
+      <Label id="hHint" translation="[240,556]" width="800" horizAlign="center" color="0xA39883FF" text="BACK  RETURNS TO TRAILER+"/>
+    </Group>
+
+    <!-- simulator only: what the Roku would do, acted out (black, the red play mark, then a mock YouTube player) -->
+    <Group id="sim" translation="[-256,0]" visible="false" opacity="0">
+      <Rectangle width="1280" height="720" color="0x000000FF"/>
+      <Poster id="simMark" translation="[580,318]" width="120" height="84" uri="pkg:/images/yt-mark.png" scaleRotateCenter="[60,42]" opacity="0"/>
+      <Group id="simPlayer" opacity="0">
+        <Poster id="simThumb" width="1280" height="720" loadWidth="1280" loadHeight="720" loadDisplayMode="scaleToZoom"/>
+        <Poster translation="[0,400]" width="1280" height="320" uri="pkg:/images/shade-bottom.png" loadDisplayMode="scaleToFill"/>
+        <Poster translation="[0,0]" width="1280" height="140" uri="pkg:/images/shade-bottom.png" loadDisplayMode="scaleToFill" rotation="3.14159" scaleRotateCenter="[640,70]"/>
+        <Rectangle translation="[48,40]" width="196" height="28" color="0xC8A45CFF"/>
+        <Label id="simChip" translation="[48,40]" width="196" height="28" horizAlign="center" vertAlign="center" color="0x1E1B17FF" text="SIMULATOR PREVIEW"/>
+        <Label id="simNote" translation="[260,40]" width="972" height="28" vertAlign="center" color="0xFFFFFFCC" text="On your Roku, NEXUS hands this trailer to the YouTube app"/>
+        <Poster id="simPlay" translation="[612,332]" width="56" height="56" uri="pkg:/images/glyph-play.png" blendColor="0xFFFFFFFF" opacity="0"/>
+        <Label id="simTitle" translation="[48,574]" width="1184" color="0xFFFFFFFF"/>
+        <Label id="simMeta" translation="[48,616]" width="1184" color="0xFFFFFFAA"/>
+        <Rectangle translation="[48,660]" width="1184" height="4" color="0xFFFFFF44"/>
+        <Rectangle id="simBar" translation="[48,660]" width="0" height="4" color="0xFF0000FF"/>
+        <Rectangle id="simDot" translation="[42,656]" width="12" height="12" color="0xFF0000FF"/>
+        <Label id="simTime" translation="[48,672]" width="400" color="0xFFFFFFCC"/>
+        <Label id="simHint" translation="[832,672]" width="400" horizAlign="right" color="0xFFFFFF99" text="OK  PAUSE     ·     BACK  RETURNS TO TRAILER+"/>
+      </Group>
+    </Group>
+    <Animation id="simAnim" duration="2.6" easeFunction="linear">
+      <FloatFieldInterpolator key="[0.0, 0.15, 1.0]" keyValue="[0.0, 1.0, 1.0]" fieldToInterp="sim.opacity"/>
+      <FloatFieldInterpolator key="[0.0, 0.12, 0.3, 0.62, 0.74, 1.0]" keyValue="[0.0, 0.0, 1.0, 1.0, 0.0, 0.0]" fieldToInterp="simMark.opacity"/>
+      <Vector2DFieldInterpolator key="[0.0, 0.12, 0.34, 0.62, 0.74, 1.0]" keyValue="[[0.5,0.5], [0.5,0.5], [1.08,1.08], [1.0,1.0], [1.6,1.6], [1.6,1.6]]" fieldToInterp="simMark.scale"/>
+      <FloatFieldInterpolator key="[0.0, 0.72, 1.0]" keyValue="[0.0, 0.0, 1.0]" fieldToInterp="simPlayer.opacity"/>
+    </Animation>
+    <!-- holds key focus while the hand-off shows (keys bubble from here to TrailersView's onKeyEvent) -->
+    <Group id="keyTrap" focusable="true"/>
+    <Timer id="handTick" duration="0.05" repeat="true"/>
+    <Timer id="simTick" duration="0.25" repeat="true"/>
+    <Timer id="simDelay" duration="0.7" repeat="false"/>
+  </children>
+</component>

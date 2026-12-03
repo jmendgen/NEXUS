@@ -31,9 +31,9 @@ RATINGS = mcp_recs.RATING_LEVELS
 TONES = {                                         # which title genres each ad tone sits well next to
     "upbeat": {"Comedy", "Family", "Animation", "Adventure", "Romance"},
     "energetic": {"Action", "Adventure", "Sci-Fi", "Thriller"},
-    "premium": {"Drama", "Thriller", "Crime", "Mystery", "Sci-Fi"},
+    "premium": {"Drama", "Thriller", "Crime", "Mystery", "Sci-Fi", "History"},
     "calm": {"Drama", "Romance", "Family", "Documentary"},
-    "nostalgic": {"Drama", "Comedy", "Family", "Romance", "Adventure"},
+    "nostalgic": {"Drama", "Comedy", "Family", "Romance", "Adventure", "History"},
 }
 CATEGORIES = ["drinks", "alcohol", "food", "sweets", "auto", "tech", "education", "travel", "other"]
 FIELDS = ("category", "tone", "targetGenres", "excludeGenres", "minRating", "competitorGroup",

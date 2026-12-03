@@ -10,7 +10,7 @@
   <children>
     <!-- hero: metadata of the focused title -->
     <Group id="hero">
-      <Poster id="heroBg" translation="[344,0]" width="680" height="330" loadDisplayMode="scaleToZoom"/>
+      <Poster id="heroBg" translation="[344,0]" width="680" height="330" loadWidth="1020" loadHeight="495" loadDisplayMode="scaleToZoom"/>
       <Poster translation="[344,0]" width="460" height="330" uri="pkg:/images/home-fade-left.png" loadDisplayMode="scaleToFill"/>
       <Poster translation="[344,170]" width="680" height="160" uri="pkg:/images/home-fade-bottom.png" loadDisplayMode="scaleToFill"/>
       <Rectangle translation="[40,44]" width="36" height="4" color="0xC8A45CFF"/>

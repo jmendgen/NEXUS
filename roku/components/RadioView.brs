@@ -6,6 +6,7 @@ sub init()
     SetFont(m.top.findNode("head"), 34, true)
     SetFont(m.top.findNode("sub"), 13, true)
     SetFont(m.top.findNode("hint"), 12, true)
+    IconLine("hint", m.top.findNode("hint"), ["@tri-l", "@tri-r", "TUNE", "|", "@tri-u", "@tri-d", "ROW", "|", "OK  ON / OFF"], 12, true, "right")
     SetFont(m.top.findNode("brand"), 13, true)
     SetFont(m.top.findNode("dLogo"), 12, true)
     SetFont(m.top.findNode("dCh"), 12, true)
@@ -14,6 +15,10 @@ sub init()
     SetFont(m.top.findNode("dUnit"), 13, true)
     SetFont(m.top.findNode("dName"), 18, true)
     SetFont(m.top.findNode("dProg"), 14)
+    SetFont(m.top.findNode("dProg2"), 14)
+    m.progText = invalid
+    m.progWait = m.top.findNode("progWait")
+    m.progWait.observeField("fire", "startProgScroll")
     SetFont(m.top.findNode("status"), 18)
     m.status = m.top.findNode("status")
     m.audio = m.top.findNode("audio")
@@ -44,6 +49,7 @@ sub init()
 
     m.stations = []
     m.sel = 0
+    m.cols = 10
     m.on = false
     m.playing = -1
     m.level = []
@@ -132,9 +138,15 @@ sub buildKeys()
     holder = m.top.findNode("keys")
     holder.removeChildrenIndex(holder.getChildCount(), 0)
     m.keys = []
-    for i = 0 to m.stations.Count() - 1
+    ' two rows of preset keys: 10 per row, more (and a little closer) when live stations push past 20
+    n = m.stations.Count()
+    m.cols = 10
+    if n > 20 then m.cols = Int((n + 1) / 2)
+    pitch = 88
+    if m.cols > 10 then pitch = Int(858 / (m.cols - 1))
+    for i = 0 to n - 1
         g = holder.createChild("Group")
-        g.translation = [(i MOD 10) * 88, Int(i / 10) * 78]
+        g.translation = [(i MOD m.cols) * pitch, Int(i / m.cols) * 78]
         cap = g.createChild("Poster")
         cap.width = 56
         cap.height = 56
@@ -213,6 +225,14 @@ sub onStations(ev as Object)
     end for
     if building then m.retry.control = "start"      ' keep refreshing until every line-up is ready
     if m.sel >= m.stations.Count() then m.sel = 0
+    live = 0
+    for each c in m.stations
+        if c.status <> invalid and isTrue(c.status.live) then live = live + 1
+    end for
+    line = Str(m.stations.Count()).Trim() + " STATIONS"
+    if live > 0 then line = line + "  ·  " + Str(live).Trim() + " LIVE"
+    line = line + "  ·  1980s & 1990s  ·  INTERNET ARCHIVE OLD TIME RADIO"
+    m.top.findNode("sub").text = line
     buildKeys()
     renderDisplay()
     moveNeedle(false)
@@ -241,17 +261,16 @@ sub renderDisplay()
     m.top.findNode("dKind").text = UCase(AnyToStr(st.kind))
     if AnyToStr(st.band) = "AM" then m.top.findNode("dUnit").text = "kHz" else m.top.findNode("dUnit").text = "MHz"
     m.top.findNode("dName").text = UCase(AnyToStr(st.name))
-    prog = m.top.findNode("dProg")
     if not m.on then
-        prog.text = UCase(AnyToStr(st.tagline)) + "   ·   OK TO TURN ON"
+        setProg(UCase(AnyToStr(st.tagline)), true)
     else if m.playing <> m.sel or m.now = invalid then
-        prog.text = "TUNING…"
+        setProg("TUNING…")
     else
         p = m.now.program
         line = AnyToStr(p.title)
         if AnyToStr(p.show) <> "" and LCase(AnyToStr(p.show)) <> LCase(line) then line = AnyToStr(p.show) + " · " + line
         if Len(AnyToStr(p.date)) >= 4 then line = line + " · " + Left(AnyToStr(p.date), 4)
-        prog.text = UCase(line)
+        setProg(UCase(line))
     end if
     lit = 1.0
     if not m.on then lit = 0.45
@@ -260,6 +279,40 @@ sub renderDisplay()
             x.seg.opacity = lit
         end for
     end for
+end sub
+
+' ---------------------------------------------------------------- programme line marquee
+' Text that fits stays put unless always is set (station taglines always scroll). Scrolling text waits 1.5 s,
+' then moves right to left at a steady speed, followed by a second copy, so the loop is seamless. Unchanged
+' text keeps scrolling where it is.
+sub setProg(text as String, always = false as Boolean)
+    if m.progText <> invalid and text = m.progText then return
+    m.progText = text
+    a = m.top.findNode("dProg")
+    b = m.top.findNode("dProg2")
+    anim = m.top.findNode("progAnim")
+    anim.control = "stop"
+    m.progWait.control = "stop"
+    m.top.findNode("progRow").translation = [0, 0]
+    a.text = text
+    b.text = text
+    w = a.boundingRect().width
+    if w <= 370 and not always then
+        b.visible = false
+        return
+    end if
+    span = w + 64                                  ' copy follows after a gap; short text enters from the right edge
+    if span < 370 then span = 370
+    b.translation = [span, 0]
+    b.visible = true
+    interp = m.top.findNode("progInterp")
+    interp.keyValue = [[0, 0], [-span, 0]]
+    anim.duration = span / 55.0                    ' about 55 px a second
+    m.progWait.control = "start"
+end sub
+
+sub startProgScroll()
+    m.top.findNode("progAnim").control = "start"
 end sub
 
 ' needle position on the scale (same geometry as tools/media_gen.swift radioAssets)
@@ -308,6 +361,10 @@ sub onTick()
     end for
     m.clockCount = AnyToNum(m.clockCount) + 1
     if m.clockCount MOD 40 = 0 then renderDisplay()
+    ' live station: ask what's playing about every 20 s (the stream itself carries on untouched)
+    if m.clockCount MOD 167 = 0 and m.on and m.now <> invalid and isTrue(m.now.live) and m.metaTask = invalid then
+        m.metaTask = ApiGet("/api/radio/tune/" + AnyToStr(m.now.channel.id), "onMeta", { meta: "1" })
+    end if
 end sub
 
 ' ---------------------------------------------------------------- tuning & audio
@@ -318,6 +375,7 @@ end sub
 
 sub powerOff()
     m.on = false
+    m.pieceUrl = ""
     m.playing = -1
     m.now = invalid
     m.settle.control = "stop"
@@ -329,6 +387,7 @@ end sub
 sub tune()
     st = cur()
     if st = invalid or not m.on then return
+    m.pieceUrl = ""
     m.playing = m.sel
     m.now = invalid
     m.audio.control = "stop"
@@ -344,28 +403,64 @@ sub onTune(ev as Object)
     if r = invalid or r.error <> invalid or r.program = invalid then
         why = "NO SIGNAL"
         if r <> invalid and r.error <> invalid then why = "NO SIGNAL · " + UCase(AnyToStr(r.error))
-        m.top.findNode("dProg").text = why
+        setProg(why)
         return
     end if
     if AnyToStr(r.channel.id) <> AnyToStr(st.id) then return      ' listener already tuned elsewhere
     m.now = r
     m.joinClock = CreateObject("roTimespan")
+    m.pieceUrl = ""
+    if isTrue(r.program.piece) then m.pieceUrl = AnyToStr(r.program.stream)
+    if m.pieceUrl <> "" then
+        playPiece()
+    else
+        c = CreateObject("roSGNode", "ContentNode")
+        c.url = AnyToStr(r.program.stream)
+        c.streamFormat = "mp3"
+        c.title = AnyToStr(r.program.title)
+        m.audio.content = c
+        m.audio.control = "play"
+    end if
+    renderDisplay()
+end sub
+
+' simulator only: a live station arrives in finished pieces from the CDN, played back to back.
+' Each piece gets its own URL, because the simulator keeps a sound it has loaded under its URL.
+sub playPiece()
+    m.pieceNo = AnyToNum(m.pieceNo) + 1
     c = CreateObject("roSGNode", "ContentNode")
-    c.url = AnyToStr(r.program.stream)
+    c.url = m.pieceUrl + "?n=" + Str(m.pieceNo).Trim()
     c.streamFormat = "mp3"
-    c.title = AnyToStr(r.program.title)
     m.audio.content = c
     m.audio.control = "play"
+end sub
+
+function isTrue(v as Dynamic) as Boolean
+    t = type(v)
+    if t = "Boolean" or t = "roBoolean" then return v
+    return false
+end function
+
+sub onMeta(ev as Object)
+    m.metaTask = invalid
+    r = ev.getData()
+    if r = invalid or r.program = invalid or m.now = invalid or not m.on then return
+    if AnyToStr(r.channel.id) <> AnyToStr(m.now.channel.id) then return
+    m.now.program = r.program
     renderDisplay()
 end sub
 
 sub onAudioState()
     ' the CDN relay already starts at the broadcast position, so the player never seeks
     s = m.audio.state
+    if s = "finished" and m.on and AnyToStr(m.pieceUrl) <> "" and m.now <> invalid then
+        playPiece()                                     ' next piece of the live station (simulator)
+        return
+    end if
     if s = "finished" and m.on then
         if m.joinClock <> invalid and m.joinClock.TotalMilliseconds() < 15000 then
             ' ended straight away: don't spin through tune requests, wait and try again
-            m.top.findNode("dProg").text = "NO SIGNAL · RETRYING"
+            setProg("NO SIGNAL · RETRYING")
             m.settle.control = "stop"
             m.settle.duration = 5
             m.settle.control = "start"
@@ -373,7 +468,7 @@ sub onAudioState()
             tune()                                      ' next programme on this station
         end if
     else if s = "error" and m.on then
-        m.top.findNode("dProg").text = "NO SIGNAL · STREAM UNAVAILABLE"
+        setProg("NO SIGNAL · STREAM UNAVAILABLE")
     end if
 end sub
 
@@ -395,19 +490,19 @@ end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
     if not press or m.stations.Count() = 0 then return false
-    col = m.sel MOD 10
+    col = m.sel MOD m.cols
     if key = "left" then
         if col = 0 then return false                    ' to the side navigation
         pickStation(m.sel - 1)
         return true
     else if key = "right" then
-        if col < 9 then pickStation(m.sel + 1)
+        if col < m.cols - 1 and m.sel + 1 < m.stations.Count() then pickStation(m.sel + 1)
         return true
     else if key = "up" then
-        if m.sel >= 10 then pickStation(m.sel - 10)
+        if m.sel >= m.cols then pickStation(m.sel - m.cols)
         return true
     else if key = "down" then
-        if m.sel + 10 < m.stations.Count() then pickStation(m.sel + 10)
+        if m.sel + m.cols < m.stations.Count() then pickStation(m.sel + m.cols)
         return true
     else if key = "OK" or key = "play" then
         if m.on and m.playing = m.sel then

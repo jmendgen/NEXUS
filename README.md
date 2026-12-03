@@ -4,6 +4,7 @@
 roku/            BrightScript / SceneGraph channel source (1280x720 UI, plays 1080p)
 cdn/             NEXUS CDN: Python 3 standard library only, nothing to install
   server.py      origin + catalog API + ad decisioning + Kick live resolver + admin
+  kickchat.py    Kick chat via Kick's official API (signed webhooks on port 8789)
   admin/         web admin UI  ->  http://localhost:8787/admin
   data/db.json   live database (created from seed.json on first start)
   media/         videos/, ads/, images/   (served with HTTP Range support)
@@ -37,9 +38,10 @@ cd cdn && python3 server.py
 
 * **Intro (5 s):** dark blue screen. Each NEXUS letter spins on its vertical axis and locks into place in turn, with an echoed sci‑fi ping. When the title is complete you hear a trumpet chord, a cymbal crash and a timpani hit, followed by a light flash and a slow push‑in. Press OK to skip.
 * **Layout:** side navigation on the left (1/5, 256 px) with Bauhaus icons (■ Home, ▲ Discover, ● Live) and content on the right (4/5).
-* **Home:** a hero area showing metadata for the focused title, and rows for Continue Watching (saved on the device), the agent's Recommended row, My List, the agent's "Just added" announcement, Popular, Movies, Popular Series, Featured Movies and New Arrivals.
-* **Discover:** four dropdowns: Type (Movie / Series / Livestream), Genre, Director and Actor. Results appear in a poster grid; picking a director or an actor switches to that person's complete filmography (see [Director and actor filmographies](#director-and-actor-filmographies)); titles you don't have can be handed off to Netflix, Prime Video, Disney+ and other channels on the Roku.
-* **Retro TV / Nexus TV:** programme guides (EPG) for free classic channels and ten computer & tech TV channels (1980s–2010s); OK watches live, UP / DOWN flips channels.
+* **Home:** a hero area showing metadata for the focused title, and rows for New Arrivals (always first: titles added in the last 14 days, or tagged `new`, newest first), Continue Watching (saved on the device), the agent's Recommended row, My List, the agent's "Just added" announcement, Popular, Movies, Popular Series and Featured Movies.
+* **Discover:** five dropdowns: Type (Movie / Series), Genre, Decade (All decades, then the current decade first, back to the 1920s; it also narrows a director's or actor's filmography; `GET /api/catalog?decade=1990`), Director and Actor. Results appear in a poster grid; picking a director or an actor switches to that person's complete filmography (four Home-size posters per row) (see [Director and actor filmographies](#director-and-actor-filmographies)); titles you don't have can be handed off to Netflix, Prime Video, Disney+ and other channels on the Roku.
+* **Trailer+:** rows of movie-trailer cards (For You, Want to see, New this week, a row per genre, Series, Documentary, Classics). OK opens a current trailer in the YouTube app or plays a public-domain classic; ✱ marks a trailer Want to see.
+* **Nexus TV:** a programme guide (EPG) of ten computer & tech TV channels (1980s–2010s); OK watches live, UP / DOWN flips channels.
 * **Radio:** a Braun-style receiver with 20 stations of 1980s and 1990s music and talk.
 * **Live:** three Kick channels shown as cards (OK plays the selected channel), then a **YouTube Live** row: OK opens that stream in the official YouTube app.
 * **Details:** backdrop, poster, year, runtime, rating, score, resolution, genres, description, director and cast. Play / Resume / From start buttons, plus an episode list for series.
@@ -61,7 +63,8 @@ cd cdn && python3 server.py
 **Picture-in-picture ads (admin → Ad Rules → Ad format):**
 * **Full-screen ad break**: the title pauses, the ad plays, and the title resumes (the default described above).
 * **Picture-in-picture**: the title keeps playing full-screen with its sound. At each break the ad appears **silently** in the lower-right corner, in a gold frame with an "AD 0:08" countdown, and stays until its time runs out. The size is set as a percentage of the screen area (default 25%, which is 640×360). A pre-roll shows as a PIP ad about 4 seconds in, the ad freezes if you pause, and subtitles move above the window.
-* Roku players and BrightScript Simulator have **one video decoder**, so a second video can't play on top. Instead, `tools/ad_sprites.swift` turns each ad into a **10 fps flip-book**: 640×360 frames on 1920×1080 JPEG sprite sheets, about 1.6 MB per 10-second ad, stored in `cdn/media/ads/sprites/<ad>/`. The CDN makes these automatically when it starts and whenever an ad is uploaded.
+* **Both**: the pre-roll is a full-screen break (there is no title on screen yet to overlay), and the mid-rolls alternate: the first is picture-in-picture, the next full-screen, and so on. The schedule marks every break with its own `format`, and stats for nerds shows the format of the next break.
+* Roku players and BrightScript Simulator have **one video decoder**, so a second video can't play on top. Instead, `tools/ad_sprites.swift` turns each ad into a **10 fps flip-book**: 320×180 frames with a light blur (so the enlarged window looks soft rather than blocky), 36 to a 1920×1080 JPEG sprite sheet (6×6, 3.6 seconds each), stored in `cdn/media/ads/sprites/<ad>/`. A Roku Premiere decodes about 1.5 megapixels of JPEG a second, so frame size and frame rate trade off: 24 fps at 256×144 still froze briefly on the TV, and 10 fps at 320×180 gives each sheet more than twice its decode time. The CDN makes the sheets automatically when it starts, whenever an ad is uploaded, and again whenever the frame size or frame rate in `server.py` (`SPRITE_W`, `SPRITE_FPS`, `SPRITE_BLUR`) changes.
 
 **Why client-side and not server-side stitching (SSAI)?** True SSAI rewrites HLS playlists and inserts ad segments with `#EXT-X-DISCONTINUITY`. That requires every title and ad to be packaged as HLS, which needs ffmpeg (not installed on this Mac). The server's API is already split so SSAI can be added later: run `brew install ffmpeg`, package titles to HLS, and add a manifest‑stitching endpoint that uses the same `build_ad_schedule()` decisions.
 
@@ -77,6 +80,26 @@ Set **Rotation** to **smart** on the Rules tab, then open **Targeting** under ea
 **Skippable ads**: set *Skippable after* (seconds) for an ad. On the TV, a "Skip in 5" chip counts down and then OK skips the ad. This works for full-screen breaks and for picture-in-picture ads (the chip sits beside the PIP window). The app reports `impression`, quartiles, `complete` and `skip` (with the second it happened) to `/api/track`. VAST adds `skipoffset` and the same tracking events for RAF.
 
 **Engagement** (Ads tab) = how much of the skippable part viewers watched: 0% means skipped the moment it was allowed, 100% means watched to the end. Phase 2 will feed this back into the score so ads that get skipped are shown less often.
+
+## Device CPU and memory
+
+While NEXUS runs, the app sends a heartbeat to the CDN every 5 s (`POST /api/device/heartbeat`: model, OS,
+screen on show and its own memory view from `roAppMemoryMonitor`). For each active device the CDN
+(`cdn/devperf.py`) then reads the Roku's developer ECP on port 8060: `/query/chanperf/dev` every second
+(CPU % user/sys, memory used/anon/file/shared and the app limit) and `/query/r2d2-bitmaps` every 5 s
+(graphics memory and the largest bitmaps). These only answer on a Roku in developer mode while NEXUS is the
+app on screen; the BrightScript Simulator has no such endpoints and shows the app's own figures only.
+
+* **Admin › Monitor › Device CPU & memory**: per TV, CPU, memory and graphics charts for the last 5 minutes
+  with the limits, peaks, the current screen and the largest bitmaps. History is kept in memory (10 min).
+* **Stats for nerds** on the TV: CPU, MEMORY and GRAPHICS rows (from `/api/stats/client`).
+* `GET /api/admin/device-perf` returns the same data as JSON.
+
+## IMDb ratings
+
+**Titles → Update IMDb ratings** reads each title's rating from IMDb's official daily ratings file (`title.ratings.tsv.gz` from datasets.imdbws.com, for personal non-commercial use; IMDb has no free API and doesn't allow scraping). The file is kept in `cdn/data/imdb/` (git-ignored) and downloaded again when it is more than a day old.
+
+Each title is matched to its IMDb id through the director filmographies NEXUS already caches from Wikidata, then a Wikidata search by title and year. If a match is wrong, set **IMDb id** on the title and update again. The rating is stored in `imdb` (shown as "8.1/10" on the TV and read by the recommendation agent), with `imdbVotes` and `imdbId`. Smart ad rotation doesn't use it.
 
 ## Why Python for the CDN
 
@@ -94,7 +117,52 @@ Set **Rotation** to **smart** on the Rules tab, then open **Targeting** under ea
 * **Mirror remote → local CDN:** downloads a remote video into `cdn/media/videos` so it's served locally.
 * **Seed data:** 7 films and 2 series (7 episodes). All are original placeholder titles with 1080p demo videos generated locally by `tools/media_gen.swift`. There are also three 10-second demo ads. Several titles have custom mid-roll points; for example, *Nexus Signal* breaks at 0:45 and *Ochre Horizon* at 1:00 and 1:50. Replace them with your own videos in the admin UI.
 
-## Retro TV (FAST channels)
+## Trailer+ (movie trailers by genre)
+
+**Trailer+** in the side menu (it replaced Retro TV) shows movie trailers as **rows of cards**, like a streaming home screen. The top of the screen shows the focused trailer (thumbnail, title, kind and year, length, genres) and what OK and ✱ do.
+
+* **Rows:** For You (*because you watch X & Y*, or *Popular new trailers* for a new viewer), Want to see (when the viewer has marked any), New this week, one row per genre channel below, Coming to Series, Documentary, then Classics. Current-trailer rows are newest first, up to 24 cards each.
+* **OK** on a current trailer opens a **hand-off card** like Discover's *Where to watch*: the CDN checks the Roku over ECP and sends `launch 837` with the video id (YouTube opens on the trailer and NEXUS closes; reopen it from Home). If YouTube isn't installed, OK on the card opens it in the Channel Store. In the **BrightScript simulator**, which can't run YouTube, the card plays a short animation instead (black, a red play mark, then a mock player with the trailer's thumbnail and a progress bar that runs for the trailer's length; OK pauses, Back returns). OK on a classic (marked PLAYS HERE) plays it inside NEXUS from the start, after one short ad, and then that classic channel carries on live (UP / DOWN switches between the two classic channels).
+* **✱ (options)** toggles **Want to see** on a current trailer. Marking one counts its genres twice towards For You; the list is kept per viewer in `trailerWant` in `db.json`.
+* **Thumbnails** are fetched once from KinoCheck (or the Internet Archive for classics), shrunk to 480 px wide and served by the CDN from `cdn/data/trailer_thumbs/` (git ignores it), as KinoCheck asks sites to host its images.
+
+The channels below define the rows and still have a programme guide behind them (`/api/trailers/epg`, each slot as long as its trailer), which the agent picks and the admin use; the app no longer shows the guide.
+
+| Ch | Channel | What's on |
+|---|---|---|
+| 01 | For You | new film trailers in the viewer's three most-watched genres (most-viewed new trailers until they've watched a few) |
+| 02 | Premieres | every trailer released in the last 14 days |
+| 03 | Action & Heroes | action, superhero, adventure |
+| 04 | Thrills & Crime | thriller, crime, mystery |
+| 05 | Fright Night | horror |
+| 06 | Sci-Fi & Fantasy | science fiction, fantasy |
+| 07 | Comedy | comedy |
+| 08 | Drama & True Stories | drama, history, biography, war, romance |
+| 09 | Family & Animation | animation, family |
+| 10 | Documentary | documentaries, films and series |
+| 11 | World Cinema & Arthouse | films not in English, and films from arthouse labels (tagged from Wikidata, see below) |
+| 12 | Coming to Series | series trailers |
+| 13 | Creature Feature | classic horror and sci-fi trailers, public domain |
+| 14 | Golden Age | other classic trailers, public domain |
+
+**Current trailers (channels 1–12)** come from [KinoCheck](https://api.kinocheck.com/)'s free API (no key needed for up to 1,000 requests a day; a fetch uses about 7): about 600 English trailers and teasers from the past year, plus popular documentaries from the past two years. KinoCheck's genres are German and are translated in `cdn/trailers.py`. The API has no trailer length, so each one is read once from the trailer's KinoCheck page and cached. **NEXUS never plays, downloads or relays these trailers.** On the TV, OK opens the trailer that's on now in the **YouTube app** (the CDN sends Roku ECP `launch 837`, the same hand-off as the Live section's YouTube row); Back in YouTube returns to the Roku home screen. These channels carry no ads.
+
+**World Cinema & Arthouse:** KinoCheck has no genre for these, so after each fetch the CDN looks every film up once on **Wikidata** (CC0) by its IMDb id, 50 at a time, and caches the answer with the trailers (`_wd` in `trailers_cache.json`; films Wikidata doesn't know yet are tried again after a week). A film whose original language isn't English gets the genre **World Cinema**. A film distributed or produced by an arthouse label (A24, Neon, Mubi, Sony Pictures Classics, IFC, Janus, Kino Lorber, Curzon, Film4, BFI and others in `ART_LABELS` in `cdn/trailers.py`), or listed as an art or experimental film, gets **Arthouse**. Searchlight and Focus Features are left out because they also release mainstream genre films. Both tags count towards For You like any other genre.
+
+**Synopsis:** the same Wikidata lookup finds each film's English Wikipedia article, and the first sentences of its intro (about two lines, ending at a full sentence where possible) show under the genres on the Trailer+ screen. Films with no article yet show none and the buttons stay in their usual place. The synopses are Wikipedia text under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/); the TV screen doesn't show a credit, so it's given here and in the admin's Trailer+ tab.
+
+**Classic trailers (channels 13–14)** come from the Internet Archive's `movie_trailers` collection: only items with a public-domain or commercial-use Creative Commons licence **and** a date of 1977 or earlier (US films before 1978 lost copyright without a notice, which most trailers never had; uploaders set the licence tag, so a "public domain" trailer for a 1980s film isn't trusted). That leaves about 130 trailers. They play inside NEXUS like Retro TV did, joined in progress, with **one ad of 30 seconds or less** before and between trailers.
+
+**For You:** opening a current trailer, or watching at least half of a classic one, adds one to each of its genres for that viewer (`trailerStats` in `db.json`). The top three genres make the channel; it updates when they change.
+
+**Updating:** nothing refreshes on its own. **Admin → Trailer+ → Fetch trailers** replaces the whole list (current and classic) and shows how many trailers there are, when they were fetched and each viewer's genre counts. The channels' genres, kinds (`movie`, `show`) and day limits can be edited there. The recommendation agent can mark one trailer per channel with `publish_retro_picks(guide="trailers")`.
+
+**Endpoints:** `GET /api/trailers/rows?viewer=` (the rows screen), `GET /trl/thumb/<key>.jpg` (mirrored thumbnails), `POST /api/trailers/want` (`{viewer, key, want}`), `GET /api/trailers/epg?hours=0.42&align=300&viewer=` (guide), `GET /api/trailers/tune/<id>[?item=<archive id>]` (classic channels only; `item` plays that trailer from the start first), `POST /api/trailers/open` (`{viewer, key, ip}` from the rows, or a guide slot; counts the genres and opens YouTube), `POST /api/trailers/watched`, `GET/PUT /api/admin/trailers`, `POST /api/admin/trailers/refresh`. The list is cached in `cdn/data/trailers_cache.json`, which git ignores.
+
+## Retro TV (FAST channels, no longer in the app)
+
+Trailer+ took Retro TV's place in the side menu and the admin. The engine, its channel settings and `/api/fast` are still on the CDN but its line-ups no longer refresh. The rest of this section describes how it worked.
+
 
 **Retro TV** in the side menu offers 10 free, ad-supported "live" channels with a programme guide:
 
@@ -121,7 +189,7 @@ This line-up was drawn at random from a library of public-domain themes; a fresh
 * **During playback:** Up/Down flips channels, OK shows the channel banner (Now/Next), and Back returns to the guide. Seeking is off, as on broadcast TV.
 * When a programme ends, a **mid-roll ad break** plays, then whatever is on next.
 
-**Admin → Retro TV:** rename, renumber, recolour or disable channels; change the archive collections, search terms and minimum/maximum programme length; **pin** or **exclude** specific archive items by identifier; and **rebuild** a line-up.
+**Admin → Retro TV** (removed with Trailer+): rename, renumber, recolour or disable channels; change the archive collections, search terms and minimum/maximum programme length; **pin** or **exclude** specific archive items by identifier; and **rebuild** a line-up.
 
 ## Nexus TV (computers & tech, 1980s–2010s)
 
@@ -141,9 +209,13 @@ Internet Archive collection [Computers & Technology Videos](https://archive.org/
 | 9 | Ben Heck Show | 2010–2014 | *The Ben Heck Show* |
 | 10 | Tech News Today | 2010–2016 | *Tech News Today* |
 
-* **Licences:** Nexus TV never inserts ads and streams straight from archive.org (nothing is downloaded
-  or re-hosted). Channels 4–10 only take items with a Creative Commons licence; most are BY-NC-SA, which
-  is fine without ads. *Computer Chronicles* and *Net Cafe* come from the collection the Internet Archive
+* **Licences:** Nexus TV streams straight from archive.org (nothing is downloaded or re-hosted).
+  Channels 4–10 only take items with a Creative Commons licence; most are BY-NC-SA, which is fine
+  without ads. **Ads** run only around programmes whose own licence allows commercial use (public domain,
+  or CC without NC), with the same smart ad rules as Retro TV; NC and collection-licensed programmes stay
+  ad-free (today that leaves the BBS Documentary episodes). The admin's **Nexus TV** tab edits the
+  channels, shows how many programmes per channel may carry ads and rebuilds line-ups; the **Radio** tab
+  does the same for the radio stations (no ads). *Computer Chronicles* and *Net Cafe* come from the collection the Internet Archive
   runs with the shows' producer. Uploads of broadcast series without a licence (BBC micro programmes,
   *Bad Influence!*, G4) are left out. Retro TV keeps its stricter rule (public domain or commercial-use
   CC only), because it carries ads.
@@ -177,6 +249,28 @@ Theater, interviews, news & speeches, Bradbury, comedy, mystery, sci-fi and spor
   1980–1999. These are broadcast recordings, many without a licence statement, so Radio never inserts ads.
 * The artwork (`led-*.png`, `radio-*.png`, `icon-radio.png`) is drawn by `tools/media_gen.swift`
   (`brand` mode). Its tuning-scale geometry must match `needleX` in `RadioView.brs`.
+
+### Live stations (personal use)
+
+Live broadcasts have their own list, `db.json` → `radioLive.stations`, managed on the admin's Radio tab
+(**Live radio stations**), apart from the Internet Archive stations in `radio.channels`. They take the first
+preset keys, in their list order, and the archive stations follow. Each needs a `streamUrl` (MP3/AAC
+Icecast or HLS). An optional `nowPlayingUrl` points to JSON with `nowPlaying.record.title/composer` or plain
+`title/artist`. Set it to `icy` to read the `StreamTitle='Artist - Title'` metadata that many Icecast streams carry.
+The display refreshes it about every 20 s. A live station has no line-up and nothing is
+recorded.
+
+* **Real Roku:** plays the broadcaster's stream URL directly. The CDN doesn't relay it.
+* **BrightScript Simulator:** its audio player downloads a whole file before playing, so an endless
+  stream stays silent. When the CDN sees the simulator (by ECP, like the hand-off), `cdn/radiolive.py`
+  reads the station while the simulator listens. It serves the stream in finished MP3 pieces
+  (`/api/radio/live/<id>/piece.mp3`), aligned to frame headers, about 12 s behind live. The receiver
+  plays them back to back with a short gap between pieces. Nothing is written to disk, and the reader
+  stops a minute after the simulator stops asking.
+
+Most broadcasters only license their stream for their own website and apps. Keep such stations in
+`db.json`, which is git-ignored, for your own listening: never add them to `RADIO_CHANNELS`, the seed or
+the public repo. With more than 20 stations in all, the receiver fits 11 preset keys per row.
 
 ## MKV files
 
@@ -284,13 +378,13 @@ Then ask *"Refresh the NEXUS recommendations"*, or use the server's `refresh_rec
 **Tools:**
 * **Per viewer:** `list_viewers`, `get_viewer_profile` (history, finished / in progress / abandoned, thumbs up/down, My List, parental limit, genre and director affinity), `search_catalog` (with `exclude_finished_by` it also drops thumbs-down titles and titles above the viewer's limit), `get_title`, `get_trending`, `publish_recommendations` (validates every id and refuses titles above the viewer's limit), `clear_recommendations`.
 * **Home announcement:** `list_new_titles` (added in the last N days, and whether each is already announced), `publish_announcement` (a "New on NEXUS" row on every viewer's Home with a blurb per title, shown for 7 days by default, banner kicker JUST ADDED), `clear_announcement`.
-* **Retro TV and Nexus TV picks:** `get_retro_guide` (upcoming programmes per channel), `publish_retro_picks` (one programme per channel, matched by its start time). Both take `guide`: `retro` (default) or `nexustv`. Each guide keeps its own picks, so publishing one doesn't replace the other. Picks show as ✦ in the guide and with the reason in the info panel, and expire when the programme ends. The `daily_refresh` prompt covers both guides. MCP clients load the tool list when they connect, so reconnect (or restart Claude Desktop) to see the `guide` option.
+* **Retro TV and Nexus TV picks:** `get_retro_guide` (upcoming programmes per channel), `publish_retro_picks` (one programme per channel, matched by its start time). They take `guide`: `trailers` (Trailer+), `nexustv`, or `retro` (default; Retro TV is no longer in the app). Each guide keeps its own picks, so publishing one doesn't replace the other. Picks show as ✦ in the guide and with the reason in the info panel, and expire when the programme ends. The `daily_refresh` prompt covers Trailer+ and Nexus TV. MCP clients load the tool list when they connect, so reconnect (or restart Claude Desktop) to see the `guide` option.
 
-**Daily refresh:** the CDN never runs an AI, so the schedule lives in the client. A Claude scheduled task, **NEXUS daily recommendations refresh** (`~/.claude/scheduled-tasks/nexus-daily-refresh/`), runs every morning at about 06:00: it refreshes every viewer's row, announces anything new from the past week and sets Retro TV picks (the task predates Nexus TV; add a `guide="nexustv"` step to it, or run the `daily_refresh` prompt, which covers both). It runs while the Claude app is open (or on its next launch) and needs the CDN running. Edit or run it from **Scheduled** in the Claude sidebar.
+**Daily refresh:** the CDN never runs an AI, so the schedule lives in the client. A Claude scheduled task, **NEXUS daily recommendations refresh** (`~/.claude/scheduled-tasks/nexus-daily-refresh/`), runs every morning at about 06:00: it refreshes every viewer's row, announces anything new from the past week and sets Trailer+ picks (the task predates Nexus TV; add a `guide="nexustv"` step to it, or run the `daily_refresh` prompt, which covers both). It runs while the Claude app is open (or on its next launch) and needs the CDN running. Edit or run it from **Scheduled** in the Claude sidebar.
 
 **Where the data comes from:** each Roku gets a viewer id on first launch (stored in its registry). While a film or episode plays, the app reports progress to `POST /api/watch` every 30 s, on BACK and when it finishes; history is kept in `cdn/data/viewers.json`. Home re-checks every 20 s, so a newly published row appears without restarting the app.
 
-**Admin → Agents** shows the endpoint, connected clients, each viewer's history, My List, thumbs and parental status (with a **Reset PIN & limit** button), the published rows (with a Clear button), the current announcement and Retro TV picks, and a live log of the agent's tool calls.
+**Admin → Agents** shows the endpoint, connected clients, each viewer's history, My List, thumbs and parental status (with a **Reset PIN & limit** button), the published rows (with a Clear button), the current announcement and Trailer+ picks, and a live log of the agent's tool calls.
 
 ## My List, ratings and parental controls
 
@@ -371,6 +465,23 @@ If a channel is offline, or Cloudflare blocks the lookup, the **fallback HLS** (
 
 **Avatar initials.** Unless a channel has its own picture (a custom `avatar`, or `useKickAvatar`), the app draws a disc in the card's accent colour with initials taken from the streamer's name, sent by the CDN as `initials`: *Adin Ross* → AR, *bistecone* → BI. They always match the current line-up. The preview stops when focus moves to the YouTube row, when you leave the Live section, and before the full-screen player opens.
 
+### Kick chat
+
+While a Kick stream plays, its chat runs in a panel on the right and the picture shrinks to 960×540 beside it. Press **✱** (options) to hide or show the panel. The chat is read-only, because writing to it would need a Kick login. Streams without chat (HLS sources) and a CDN without Kick credentials play full screen, and ✱ then says why.
+
+The chat uses Kick's **official developer API**. Kick delivers chat only as signed webhooks, so the CDN needs a public HTTPS address that points at one port. Setup:
+
+1. On kick.com go to **Settings › Developer** and create an app. Tick the `events:subscribe` scope and switch on **Enable Webhooks**.
+2. Expose **only the webhook port** (8789 by default), for example with `cloudflared tunnel --url http://localhost:8789` or `ngrok http 8789`. Set the app's webhook URL to `https://<tunnel host>/kick/webhook`. That port answers only signed `POST /kick/webhook` requests, so the admin, the API and the media stay on your LAN.
+3. Open the admin **on this Mac** (`http://localhost:8787/admin` › Live › Kick chat), enter the client ID and secret, then press **Test credentials**. The secret is stored in `db.json`, which is git-ignored. The admin never shows it again, and other devices on the LAN can't change it.
+
+How it works:
+
+* **Subscribing.** When a TV opens a Kick channel, the CDN gets an app token (OAuth client credentials) and looks up the channel's `broadcaster_user_id`. It then subscribes the app to that channel's `chat.message.sent` event. Kick drops subscriptions after a day of failed deliveries, so the CDN checks the subscription again every 10 minutes while the channel is watched.
+* **Signed webhooks.** Each webhook is checked against Kick's RSA signature (PKCS#1 v1.5, SHA-256, over `<message id>.<timestamp>.<body>`) using the key from `/public/v1/public-key`. Deliveries that fail the check are rejected with 401, and duplicates are ignored.
+* **What the TV gets.** The CDN keeps the last 150 messages per channel and writes emotes as their names. The TV polls `GET /api/live/chat/<liveId>?since=<seq>` every 1.5 s. Status values: `ok`, `connecting`, `setup`, `none` or `error`, each with a `note`.
+* **Admin endpoints.** `GET /api/admin/kick` returns the status: subscriptions, messages received, rejected deliveries and errors. `PUT /api/admin/kick` changes the settings (localhost only), and `POST /api/admin/kick/test` checks the credentials.
+
 ## YouTube Live
 
 The Live screen has a **YouTube Live** row under the Kick channels: Sky News, NBC News, Jackson Hole and a cozy fireplace by default.
@@ -394,7 +505,7 @@ The app sends the CDN its LAN address, and the CDN only sends commands to privat
 * **Cast list cleanup:** "With X" credits become X, and "A and B" is split into two actors. The placeholder cast of in-house NEXUS Studio titles is left out.
 * **New titles:** both lists are rebuilt from the catalogue every time Discover opens. Adding or editing a title in the admin also queues its new directors and actors for the background worker.
 
-* **Left:** a cover grid, oldest first. A **NEXUS** badge marks titles you already have. Coloured dots under each cover show the streaming services it is listed on.
+* **Left:** a cover grid, four per row, newest first (titles without a year last). A **NEXUS** badge marks titles you already have. Coloured dots under each cover show the streaming services it is listed on.
 * **Right:** the focused title (cover, title, year, type and a short synopsis) and **Where to watch**. Press **OK** or **Right** to move into the list, choose a service, and press **OK**:
   * **NEXUS** opens the catalogue title's own details page (real playback).
   * A **streaming service** hands the title off to that channel on the Roku (see [Hand-off to other channels](#hand-off-to-other-channels)).

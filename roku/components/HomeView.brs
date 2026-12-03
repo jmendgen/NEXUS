@@ -109,6 +109,15 @@ sub onHome(ev as Object)
     if r.hero <> invalid then showHero(r.hero, kicker)
 end sub
 
+sub addRow(root as Object, r as Object)
+    st = { root: root, title: AnyToStr(r.title), id: AnyToStr(r.id), cur: invalid, parts: 0 }
+    for each it in r.items
+        row = rowFor(st)
+        n = MakeItemNode(row, it)
+        if r.agent = true then n.badge = "AI"
+    end for
+end sub
+
 sub buildRows(keepFocus as Boolean)
     if m.data = invalid then return
     focusPos = m.rows.rowItemFocused
@@ -140,6 +149,10 @@ sub buildRows(keepFocus as Boolean)
     ' rows wrap after m.perRow titles (what fits on screen) instead of scrolling off to the right
     m.rowLabels = []
     m.rowHeights = []
+    ' New Arrivals always comes first, above Continue Watching
+    for each r in m.data.rows
+        if AnyToStr(r.id) = "new" then addRow(root, r)
+    end for
     if cw.Count() > 0 then
         st = { root: root, title: "Continue Watching", id: "continue", cur: invalid, parts: 0 }
         for each p in cw
@@ -165,12 +178,7 @@ sub buildRows(keepFocus as Boolean)
         end for
     end if
     for each r in m.data.rows
-        st = { root: root, title: AnyToStr(r.title), id: AnyToStr(r.id), cur: invalid, parts: 0 }
-        for each it in r.items
-            row = rowFor(st)
-            n = MakeItemNode(row, it)
-            if r.agent = true then n.badge = "AI"
-        end for
+        if AnyToStr(r.id) <> "new" then addRow(root, r)
     end for
     m.rows.showRowLabel = m.rowLabels
     m.rows.rowHeights = m.rowHeights
@@ -200,7 +208,7 @@ sub showHero(it as Object, kicker as String)
     if it = invalid then return
     m.kicker.text = kicker
     m.heroTitle.text = AnyToStr(it.title)
-    m.heroMeta.text = MetaLine(it)
+    SetMeta(m.heroMeta, it)
     reason = AnyToStr(it.reason)
     if reason <> "" then
         ' the recommendation mark is an image: the Roku font has no glyph for "✦" and draws a box

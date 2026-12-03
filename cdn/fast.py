@@ -157,6 +157,12 @@ RADIO_CHANNELS = [
 ]
 
 
+def is_live(ch):
+    """A live-stream station (source "stream"): the Roku plays the broadcaster's own stream directly, so there
+    is no Internet Archive line-up, no CDN relay and nothing recorded. Kept in db.json only (personal use)."""
+    return bool(ch) and ch.get("source") == "stream" and bool(ch.get("streamUrl"))
+
+
 def default_config(channels=None):
     return {"channels": [dict(c, enabled=True, pin=[], exclude=[]) for c in (channels or DEFAULT_CHANNELS)]}
 
@@ -200,8 +206,9 @@ def _tidy(t):
 
 
 class FastEngine:
-    def __init__(self, db, https_get, cache_path, key="fast", defaults=None):
+    def __init__(self, db, https_get, cache_path, key="fast", defaults=None, live_key=None):
         self.key = key
+        self.live_key = live_key      # Radio: live-stream stations kept apart in db.data[live_key]["stations"]
         self.defaults = defaults or DEFAULT_CHANNELS
         self.db = db
         self.https_get = https_get
@@ -220,8 +227,14 @@ class FastEngine:
 
     # ------------------------------------------------------------------ config
     def channels(self):
+        """Live stations first (their own list, personal use), then the archive stations."""
         cfg = self.db.data.setdefault(self.key, default_config(self.defaults))
-        return sorted([c for c in cfg["channels"] if c.get("enabled", True)], key=lambda c: c.get("number", 99))
+        out = sorted([c for c in cfg["channels"] if c.get("enabled", True) and not is_live(c)], key=lambda c: c.get("number", 99))
+        if self.live_key:
+            live = self.db.data.setdefault(self.live_key, {"stations": []})["stations"]
+            live = [dict(c, source="stream") for c in live if c.get("enabled", True) and c.get("streamUrl")]
+            out = sorted(live, key=lambda c: c.get("number", 99)) + out
+        return out
 
     def channel(self, cid):
         return next((c for c in self.channels() if c["id"] == cid), None)
@@ -337,6 +350,8 @@ class FastEngine:
         return out
 
     def build_pool(self, ch, force=False):
+        if is_live(ch):
+            return
         cid = ch["id"]
         with self.lock:
             cached = self.pools.get(cid)
@@ -483,7 +498,18 @@ class FastEngine:
                 self._schedules.pop(next(iter(self._schedules)))
         return out
 
+    def live_programme(self, ch, t0, t1, title="", show=""):
+        """One open-ended block for a live station, aligned to the half hour so guides draw it cleanly."""
+        start = int(t0 - t0 % 1800)
+        end = int(t1 - t1 % 1800 + 1800)
+        return {"title": title or ch.get("tagline") or "Live", "show": show or ch["name"], "start": start, "end": end,
+                "duration": end - start, "url": ch["streamUrl"], "item": "", "license": "live broadcast",
+                "format": "mp3", "live": True}
+
     def programmes_between(self, cid, t0, t1):
+        ch = self.channel(cid)
+        if is_live(ch):
+            return [self.live_programme(ch, t0, t1)]
         days = {datetime.fromtimestamp(t0).date(), datetime.fromtimestamp(t1).date(),
                 (datetime.fromtimestamp(t0) - timedelta(days=1)).date()}
         progs = []
@@ -507,6 +533,8 @@ class FastEngine:
         return cur, nxt
 
     def status(self, cid):
+        if is_live(self.channel(cid)):
+            return {"programs": 1, "fetched": 0, "building": False, "error": "", "live": True}
         pool = (self.pools.get(cid) or {})
         return {"programs": len(pool.get("programs") or []), "fetched": int(pool.get("fetched") or 0),
                 "building": cid in self.building, "error": self.errors.get(cid, "")}

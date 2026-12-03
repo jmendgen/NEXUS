@@ -24,9 +24,12 @@ tools/build/
 # trick/ holds frames captured from the episodes. Caches, covers and seed.json are versioned.
 cdn/data/db.json
 cdn/data/viewers.json
+cdn/data/trailers_cache.json
 cdn/data/trick/
 
 # --- Python / macOS --------------------------------------------------------------------
 __pycache__/
 *.pyc
 .DS_Store
+cdn/data/imdb/
+cdn/data/trailer_thumbs/

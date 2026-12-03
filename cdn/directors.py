@@ -445,7 +445,7 @@ def _build(name, https_get, prop=DIRECTOR):
         items.append({"id": qid, "title": title, "year": int(year), "kind": kind, "episodes": eps,
                       "imdb": r.get("imdbId", ""), "wiki": r.get("wiki", ""), "services": services})
     _enrich(items, https_get)
-    items.sort(key=lambda i: (i["year"] or 9999, i["title"]))
+    _newest_first(items)
     label = ""
     try:
         label = (_entities([person], https_get).get(person, {}).get("labels", {}).get("en") or {}).get("value", "")
@@ -453,6 +453,11 @@ def _build(name, https_get, prop=DIRECTOR):
         pass
     return {"name": name, "label": label or name, "role": prop, "wikidata": person, "items": items,
             "fetched": time.time(), "enriched": 2}
+
+
+def _newest_first(items):
+    """Latest year first (titles without a year last), then by title."""
+    items.sort(key=lambda i: (-(i.get("year") or -9999), i.get("title") or ""))
 
 
 def filmography(name, https_get, refresh=False, prop=DIRECTOR):
@@ -687,6 +692,8 @@ def get(name, https_get, prop=DIRECTOR):
     if not _fresh(c):
         _ensure_worker(https_get)
     if c:
+        with _lock:
+            _newest_first(c.get("items") or [])    # entries cached before newest-first was the order
         return c                             # possibly stale while it refreshes
     wait = cooldown_left()
     note = f"Wikidata asked us to slow down; retrying in about {wait // 60 + 1} min." if wait else ""

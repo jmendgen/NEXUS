@@ -1,4 +1,5 @@
-' Four dropdowns: Type (movie/series/livestream) · Genre · Director · Actor.
+' Five dropdowns: Type (movie/series) · Genre · Decade · Director · Actor. Live streams are in the Live section.
+' The decade also narrows a director's or actor's filmography.
 ' Picking a director or an actor swaps the grid for DirectorView (complete filmography + where to watch).
 sub init()
     m.t = Theme()
@@ -16,14 +17,16 @@ sub init()
     m.ddList.focusedFont.size = 16
 
     m.filters = [
-        { caption: "TYPE", options: [["Movie", "movie"], ["Series", "series"], ["Livestream", "live"]], index: 0 },
+        { caption: "TYPE", options: [["Movie", "movie"], ["Series", "series"]], index: 0 },
         { caption: "GENRE", options: [["All genres", "all"]], index: 0 },
+        { caption: "DECADE", options: decadeOptions(), index: 0 },
         { caption: "DIRECTOR", options: [["All directors", ""]], index: 0 },
         { caption: "ACTOR", options: [["All actors", ""]], index: 0 }
     ]
     m.GENRE = 1
-    m.DIR = 2
-    m.ACT = 3
+    m.DECADE = 2
+    m.DIR = 3
+    m.ACT = 4
     m.btnW = 162                 ' filter buttons (10% smaller than before)
     m.btnH = 50
     m.btnPitch = 176
@@ -43,6 +46,23 @@ sub init()
     m.ddList.observeField("itemSelected", "onDropdownSelect")
     m.top.observeField("focusedChild", "renderButtons")
 end sub
+
+' All decades, then the current decade first and back to the 1920s
+function decadeOptions() as Object
+    now = CreateObject("roDateTime")
+    now.ToLocalTime()
+    opts = [["All decades", "0"]]
+    d = Int(now.GetYear() / 10) * 10
+    while d >= 1920
+        opts.Push([d.ToStr() + "s", d.ToStr()])
+        d = d - 10
+    end while
+    return opts
+end function
+
+function decadeValue() as Integer
+    return Int(Val(m.filters[m.DECADE].options[m.filters[m.DECADE].index][1]))
+end function
 
 sub onShow(params as Dynamic)
     if not m.loaded then
@@ -134,6 +154,7 @@ sub applyDirector()
     if isOn then
         m.empty.visible = false
         if k = m.ACT then m.dirView.role = "actor" else m.dirView.role = "director"
+        m.dirView.decade = decadeValue()
         m.dirView.director = ""                              ' re-trigger even if the same name
         m.dirView.director = m.filters[k].options[m.filters[k].index][1]
     else
@@ -239,6 +260,10 @@ sub onDropdownSelect()
     m.closedAt = m.clock.TotalMilliseconds()   ' the same OK press may bubble up afterwards
     closeDropdown()
     if not changed then return
+    if m.btnIndex = m.DECADE and directorOn() then
+        m.dirView.decade = decadeValue()          ' narrows the filmography on screen
+        return
+    end if
     if m.btnIndex >= m.DIR then
         m.filters[m.DIR + m.ACT - m.btnIndex].index = 0     ' a director and an actor are not combined
         renderButtons()
@@ -257,17 +282,14 @@ end sub
 sub fetch()
     typ = m.filters[0].options[m.filters[0].index][1]
     m.count.text = "Loading…"
-    if typ = "live" then
-        m.task = ApiGet("/api/live", "onLive")
-    else
-        q = {
-            type: typ,
-            filter: "popular",
-            genre: m.filters[m.GENRE].options[m.filters[m.GENRE].index][1],
-            viewer: m.global.viewerId
-        }
-        m.task = ApiGet("/api/catalog", "onCatalog", q)
-    end if
+    q = {
+        type: typ,
+        filter: "popular",
+        genre: m.filters[m.GENRE].options[m.filters[m.GENRE].index][1],
+        decade: decadeValue(),
+        viewer: m.global.viewerId
+    }
+    m.task = ApiGet("/api/catalog", "onCatalog", q)
 end sub
 
 sub onCatalog(ev as Object)
@@ -277,17 +299,6 @@ sub onCatalog(ev as Object)
         return
     end if
     showItems(r.items, "No titles match these filters.")
-end sub
-
-sub onLive(ev as Object)
-    r = ev.getData()
-    items = []
-    if r <> invalid and r.channels <> invalid then
-        for each ch in r.channels
-            items.Push({ id: ch.id, type: "live", title: ch.name, poster: ch.avatar, description: ch.description })
-        end for
-    end if
-    showItems(items, "No live channels configured.")
 end sub
 
 sub showItems(items as Object, emptyText as String)

@@ -1,4 +1,5 @@
-' Retro TV EPG: rows = channels, columns = time (2 hours from the current half hour)
+' Retro TV / Nexus TV / Trailer+ EPG: rows = channels, columns = time (span seconds from the current step;
+' 2 hours from the half hour, or 20 minutes from the five minutes for Trailer+)
 sub init()
     m.t = Theme()
     SetFont(m.top.findNode("head"), 34, true)
@@ -45,6 +46,10 @@ function serverNow() as Integer
 end function
 
 sub applySection()
+    m.span = m.top.span
+    m.step = m.top.step
+    if m.span <= 0 then m.span = 7200
+    if m.step <= 0 then m.step = 1800
     ac = m.top.accent
     m.top.findNode("head").text = m.top.section
     m.top.findNode("sub").text = m.top.subtitle
@@ -55,12 +60,13 @@ sub applySection()
 end sub
 
 sub load()
-    m.task = ApiGet(m.top.api + "/epg", "onEpg", { hours: "2.5" })
+    hours = Str((m.span + m.step) / 3600.0).Trim()
+    m.task = ApiGet(m.top.api + "/epg", "onEpg", { hours: hours, align: m.step.ToStr(), viewer: AnyToStr(m.global.viewerId) })
 end sub
 
 sub onTick()
     ' reload when the guide window should advance, otherwise just move the "now" line
-    if m.winStart <> invalid and serverNow() - m.winStart >= 1800 then
+    if m.winStart <> invalid and serverNow() - m.winStart >= m.step then
         load()
     else
         render()
@@ -113,14 +119,14 @@ sub render()
 
     ' time ruler
     m.ruler.removeChildrenIndex(m.ruler.getChildCount(), 0)
-    for k = 0 to 4
+    for k = 0 to Int(m.span / m.step)
         lb = m.ruler.createChild("Label")
-        lb.text = hhmm(m.winStart + k * 1800)
-        lb.translation = [xFor(m.winStart + k * 1800) + 6, 0]
+        lb.text = hhmm(m.winStart + k * m.step)
+        lb.translation = [xFor(m.winStart + k * m.step) + 6, 0]
         lb.color = m.t.muted
         SetFont(lb, 14, true)
         tickR = m.ruler.createChild("Rectangle")
-        tickR.translation = [xFor(m.winStart + k * 1800), 0]
+        tickR.translation = [xFor(m.winStart + k * m.step), 0]
         tickR.width = 1
         tickR.height = 22
         tickR.color = m.t.line
@@ -175,7 +181,11 @@ sub render()
             pend.height = m.rowH - 6
             pend.vertAlign = "center"
             pend.text = "Building line-up from the Internet Archive…"
-            if ch.status <> invalid and AnyToStr(ch.status.error) <> "" then pend.text = "Recording unavailable on the Internet Archive"
+            if ch.youtube = true then pend.text = "Fetching trailers…"
+            if ch.status <> invalid and AnyToStr(ch.status.error) <> "" then
+                pend.text = "Recording unavailable on the Internet Archive"
+                if ch.youtube = true then pend.text = AnyToStr(ch.status.error)
+            end if
             pend.color = m.t.dim
             SetFont(pend, 15)
         else
@@ -245,6 +255,15 @@ sub renderInfo(now as Dynamic)
     m.top.findNode("chNum").text = Pad2(Int(AnyToNum(ch.number)))
     nmText = UCase(AnyToStr(ch.name))
     if AnyToStr(ch.region) <> "" then nmText = nmText + "   ·   " + UCase(AnyToStr(ch.region))
+    if AnyToStr(ch.tagline) <> "" and AnyToStr(ch.region) = "" then nmText = nmText + "   ·   " + UCase(AnyToStr(ch.tagline))
+    hint = m.top.findNode("okHint")
+    if m.opening <> invalid and m.opening = ch.id then
+        ' leave the hand-off message up
+    else if ch.youtube = true then
+        hint.text = "OK  OPEN TRAILER IN YOUTUBE"
+    else
+        hint.text = "OK  WATCH LIVE"
+    end if
     m.top.findNode("chName").text = nmText
     cur = invalid
     nxt = invalid
@@ -301,14 +320,74 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         return true
     else if key = "OK" or key = "play" then
         if m.channels.Count() > 0 then
+            ch = m.channels[m.sel]
+            if ch.youtube = true then
+                openTrailer(ch)
+                return true
+            end if
+            ' channels that open in YouTube are skipped by channel up / down in the player
             ids = []
+            idx = 0
             for each c in m.channels
-                ids.Push(c.id)
+                if c.youtube <> true then
+                    if c.id = ch.id then idx = ids.Count()
+                    ids.Push(c.id)
+                end if
             end for
-            m.top.selected = { id: m.channels[m.sel].id, type: "fast", title: m.channels[m.sel].name, channels: ids, index: m.sel,
+            m.top.selected = { id: ch.id, type: "fast", title: ch.name, channels: ids, index: idx,
                                api: m.top.api, section: m.top.section }
         end if
         return true
     end if
     return false
 end function
+
+' ---- Trailer+: a current trailer opens in the YouTube app (the CDN sends ECP "launch 837" to this Roku).
+' NEXUS never plays these itself. Opening one counts its genres for the viewer's For You channel.
+sub openTrailer(ch as Object)
+    now = serverNow()
+    cur = invalid
+    if ch.programs <> invalid then
+        for each p in ch.programs
+            if cur = invalid and EpochOf(p.start) <= now and now < EpochOf(p.end) then cur = p
+        end for
+    end if
+    hint = m.top.findNode("okHint")
+    if cur = invalid then
+        hint.text = "NO TRAILER ON RIGHT NOW"
+        return
+    end if
+    ip = ""
+    ips = CreateObject("roDeviceInfo").GetIPAddrs()
+    if ips <> invalid then
+        for each k in ips
+            if ip = "" then ip = AnyToStr(ips[k])
+        end for
+    end if
+    m.opening = ch.id
+    hint.text = "OPENING IN YOUTUBE…"
+    m.openTask = ApiPost("/api/trailers/open", { viewer: AnyToStr(m.global.viewerId), channel: AnyToStr(ch.id),
+                                                 schedId: AnyToStr(ch.schedId), start: EpochOf(cur.start), ip: ip })
+    m.openTask.observeField("response", "onTrailerOpened")
+end sub
+
+sub onTrailerOpened(ev as Object)
+    r = ev.getData()
+    hint = m.top.findNode("okHint")
+    if r = invalid or r.error <> invalid then
+        why = "YOUTUBE DIDN'T OPEN"
+        if r <> invalid and r.error <> invalid then why = UCase(AnyToStr(r.error))
+        hint.text = why
+    else
+        hint.text = "OPENED IN YOUTUBE"
+    end if
+    m.reopen = CreateObject("roSGNode", "Timer")
+    m.reopen.duration = 4
+    m.reopen.observeField("fire", "clearOpening")
+    m.reopen.control = "start"
+end sub
+
+sub clearOpening()
+    m.opening = invalid
+    render()
+end sub

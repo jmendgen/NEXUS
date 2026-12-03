@@ -11,6 +11,8 @@ sub init()
     m.list.focusedFont.size = 15
     m.list.observeField("itemSelected", "onListSelect")
     SetFont(m.top.findNode("hint"), 12, true)
+    IconLine("hint", m.top.findNode("hint"), ["OK  PLAY TRACK", "|", "@tri-l", "@tri-r", "PREV / NEXT", "|", "@playpause", "PAUSE",
+             "|", "@rew", "@ffwd", "SEEK", "|", "@asterisk", "VISUALIZER", "|", "BACK  LIBRARY"], 12, true, "center")
     m.audio = m.top.findNode("audio")
     m.audio.notificationInterval = 0.1
     m.audio.observeField("state", "onAudioState")
@@ -243,9 +245,9 @@ end sub
 
 sub setVizTitle()
     if m.vizMode = 0 then
-        m.vizTitle.text = "MODE: OSCILLOSCOPE   ·   ✱ TO CHANGE"
+        IconLine("viz", m.vizTitle, ["MODE: OSCILLOSCOPE   ·", "@asterisk", "TO CHANGE"], 10, true, "left")
     else
-        m.vizTitle.text = "MODE: SPECTRUM MIRROR   ·   ✱ TO CHANGE"
+        IconLine("viz", m.vizTitle, ["MODE: SPECTRUM MIRROR   ·", "@asterisk", "TO CHANGE"], 10, true, "left")
     end if
     for each d in m.scope
         d.visible = (m.vizMode = 0)
@@ -315,7 +317,7 @@ sub fillList()
     for i = 0 to m.tracks.Count() - 1
         n = c.createChild("ContentNode")
         mark = "  "
-        if i = m.cur then mark = "▶ "
+        if i = m.cur then mark = "» "         ' the Roku font has no ▶ (it draws a box)
         n.title = mark + AnyToStr(i + 1) + ". " + AnyToStr(m.tracks[i].title) + "   (" + FmtTime(m.tracks[i].length) + ")"
     end for
     focusAt = m.list.itemFocused
@@ -624,3 +626,4 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     end if
     return false
 end function
+

@@ -19,7 +19,7 @@
       focusBitmapUri="pkg:/images/solid.png" focusBitmapBlendColor="0x1830B0FF"
       focusFootprintBitmapUri="pkg:/images/solid.png" focusFootprintBlendColor="0x0A1450FF"/>
     <Label id="hint" translation="[60,690]" width="1160" horizAlign="center" color="0x6A6A80FF"
-      text="OK  PLAY TRACK     ◀ ▶  PREV / NEXT     ▶‖  PAUSE     ◀◀ ▶▶  SEEK     ✱  VISUALIZER     BACK  LIBRARY"/>
+      text="OK  PLAY TRACK"/>
     <Audio id="audio"/>
     <Timer id="tick" duration="0.066" repeat="true"/>
     <Timer id="specRetry" duration="3" repeat="false"/>

@@ -110,8 +110,8 @@ sub build()
         line1 = AmpLabel(g, 196, 48, 680, UCase(AnyToStr(s.venue) + "  ·  " + AnyToStr(s.location)), m.c.green, 15, true)
         line2 = AmpLabel(g, 196, 74, 680, AnyToStr(s.date) + "   ·   " + AnyToStr(s.tracks.Count()) + " TRACKS   ·   " + FmtTime(s.duration), m.c.greenDim, 14, true)
         badge = AmpLabel(g, 196, 100, 300, "SOURCE: " + AnyToStr(s.source), m.c.greenDim, 12, true)
-        play = AmpLabel(g, 700, 100, 200, "OK  ▶  PLAY", m.c.white, 13, true)
-        play.horizAlign = "right"
+        play = AmpLabel(g, 700, 100, 200, "", m.c.white, 13, true)
+        play = IconLine("play" + i.ToStr(), play, ["OK", "@tri-r", "PLAY"], 13, true, "right")
         m.rows.Push({ sel: sel, play: play, dim: [line2, badge] })
         banner = banner + UCase(AnyToStr(s.artist)) + " - LIVE " + AnyToStr(s.date) + "   ***   "
     end for

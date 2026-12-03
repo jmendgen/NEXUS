@@ -27,6 +27,19 @@
       <Label id="liveText" width="64" height="28" horizAlign="center" vertAlign="center" color="0xE8DFCFFF" text="LIVE"/>
       <Label id="liveName" translation="[78,0]" width="700" height="28" vertAlign="center" color="0xE8DFCFFF"/>
     </Group>
+    <!-- Kick chat beside a live stream (read-only, polled from the CDN); OPTIONS (✱) hides / shows it -->
+    <Group id="chat" visible="false" translation="[960,0]">
+      <Rectangle width="320" height="720" color="0x0E0C0AFF"/>
+      <Rectangle width="2" height="720" color="0x2A2621FF"/>
+      <Rectangle translation="[20,34]" width="5" height="20" color="0x53FC18FF"/>
+      <Label id="chatHead" translation="[34,30]" width="270" height="28" vertAlign="center" color="0xE8DFCFFF" text="KICK CHAT"/>
+      <Label id="chatNote" translation="[20,64]" width="284" wrap="true" maxLines="3" color="0x9A9286FF"/>
+      <Group id="chatMsgs"/>
+      <Rectangle translation="[0,664]" width="320" height="56" color="0x0E0C0AFF"/>
+      <Rectangle translation="[20,664]" width="284" height="1" color="0x2A2621FF"/>
+      <Label id="chatHint" translation="[20,678]" width="284" height="28" color="0x9A9286FF"/>
+    </Group>
+    <Timer id="chatTimer" duration="1.5" repeat="true"/>
     <!-- picture-in-picture ad: silent sprite-sheet flip-book over the playing title -->
     <Group id="pip" visible="false">
       <Rectangle id="pipShadow" translation="[6,8]" color="0x00000080"/>
@@ -54,7 +67,15 @@
     </Group>
     <Timer id="toastTimer" duration="2.2" repeat="false"/>
     <!-- Retro TV: static between channels + channel banner -->
-    <Poster id="static" width="1280" height="720" uri="pkg:/images/tv-static.jpg" visible="false"/>
+    <Group id="static" visible="false" clippingRect="[0,0,1280,720]">
+      <Rectangle width="1280" height="720" color="0x141414FF"/>
+      <Poster id="noiseA" width="1920" height="1080" uri="pkg:/images/tv-noise.png"/>
+      <Poster id="noiseB" width="1920" height="1080" uri="pkg:/images/tv-noise.png" opacity="0.45"/>
+      <Rectangle id="rollBand" width="1280" height="120" color="0xFFFFFF22"/>
+      <Rectangle id="rollDark" width="1280" height="46" color="0x00000070"/>
+      <Rectangle id="tearLine" width="1280" height="3" color="0xFFFFFF55" visible="false"/>
+    </Group>
+    <Timer id="staticTimer" duration="0.05" repeat="true"/>
     <Label id="staticCh" translation="[80,60]" width="400" color="0x7CFF7CFF" visible="false"/>
     <Group id="banner" visible="false" translation="[60,520]">
       <Rectangle width="1160" height="150" color="0x1E1B17E6"/>
@@ -65,19 +86,20 @@
       <Label id="bnTime" translation="[170,86]" width="400" color="0xC8A45CFF"/>
       <Label id="bnNext" translation="[170,112]" width="760" color="0xA39883FF"/>
       <Label id="bnHint" translation="[880,22]" width="260" horizAlign="right" color="0x6F6657FF" text="UP / DOWN  CHANNEL"/>
-      <Rectangle translation="[880,50]" width="70" height="26" color="0xB4553CFF"/>
-      <Label id="bnLive" translation="[880,50]" width="70" height="26" horizAlign="center" vertAlign="center" color="0xE8DFCFFF" text="LIVE"/>
+      <!-- LIVE tag: right edge lines up with the hint above (x 1140), centred on the programme title's line -->
+      <Rectangle id="bnLiveBg" translation="[1070,52]" width="70" height="26" color="0xB4553CFF"/>
+      <Label id="bnLive" translation="[1070,52]" width="70" height="26" horizAlign="center" vertAlign="center" color="0xE8DFCFFF" text="LIVE"/>
     </Group>
     <Timer id="bannerTimer" duration="6" repeat="false"/>
     <!-- Stats for nerds (UP to toggle; ✱ in Retro TV) -->
     <Group id="stats" visible="false" translation="[36,36]">
-      <Rectangle id="statsBg" width="600" height="376" color="0x0E0C0AE0"/>
-      <Rectangle width="5" height="376" color="0xC8A45CFF"/>
+      <Rectangle id="statsBg" width="600" height="442" color="0x0E0C0AE0"/>
+      <Rectangle width="5" height="442" color="0xC8A45CFF"/>
       <Label id="statsHead" translation="[22,12]" width="560" color="0xC8A45CFF" text="STATS FOR NERDS"/>
       <Label id="statsKeys" translation="[22,40]" width="150" wrap="true" color="0xA39883FF" lineSpacing="4"/>
       <Label id="statsVals" translation="[176,40]" width="410" wrap="true" color="0xE8DFCFFF" lineSpacing="4"/>
-      <Label id="sparkHead" translation="[22,302]" width="560" color="0x6F6657FF"/>
-      <Group id="spark" translation="[22,366]"/>
+      <Label id="sparkHead" translation="[22,368]" width="560" color="0x6F6657FF"/>
+      <Group id="spark" translation="[22,432]"/>
     </Group>
     <Timer id="statsTimer" duration="1" repeat="true"/>
     <Timer id="netTimer" duration="5" repeat="true"/>
