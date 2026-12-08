@@ -4,7 +4,7 @@ sub init()
     m.shell = m.top.findNode("shell")
     m.overlay = m.top.findNode("overlay")
     m.nav = m.top.findNode("nav")
-    m.views = [m.top.findNode("home"), m.top.findNode("discover"), m.top.findNode("live"), m.top.findNode("trailers"), m.top.findNode("nexustv"), m.top.findNode("radio"), m.top.findNode("music"), m.top.findNode("settings")]
+    m.views = [m.top.findNode("home"), m.top.findNode("discover"), m.top.findNode("live"), m.top.findNode("nexustv"), m.top.findNode("trailers"), m.top.findNode("radio"), m.top.findNode("music"), m.top.findNode("settings")]
     m.current = 0
     m.details = invalid
     m.player = invalid
@@ -42,7 +42,7 @@ end sub
 
 ' Which screen is up, for the device heartbeat (CPU / memory per screen on the CDN Monitor tab)
 sub markScreen()
-    names = ["Home", "Discover", "Live", "Trailer+", "Nexus TV", "Radio", "Music", "Settings"]
+    names = ["Home", "Discover", "Live", "Nexus TV", "Trailer+", "Radio", "Music", "Settings"]
     n = names[m.current]
     if m.player <> invalid then
         n = "Player"

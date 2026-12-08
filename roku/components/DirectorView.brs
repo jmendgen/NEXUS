@@ -9,11 +9,14 @@ sub init()
     m.tick = m.top.findNode("tick")
     SetFont(m.top.findNode("name"), 24, true)
     SetFont(m.top.findNode("meta"), 13, true)
+    SetFont(m.top.findNode("roleText"), 11, true)
     SetFont(m.state, 18)
-    SetFont(m.top.findNode("dTitle"), 19, true)
-    SetFont(m.top.findNode("dMeta"), 12, true)
-    SetFont(m.top.findNode("dSynopsis"), 13)
-    SetFont(m.top.findNode("dBadgeText"), 10, true)
+    SetFont(m.top.findNode("dTitle"), 22, true)
+    SetFont(m.top.findNode("dMeta"), 14, true)
+    SetFont(m.top.findNode("dSynopsis"), 14)
+    SetFont(m.top.findNode("dDirCap"), 11, true)
+    SetFont(m.top.findNode("dDir"), 15, true)
+    SetFont(m.top.findNode("dCastCap"), 11, true)
     SetFont(m.top.findNode("watchHead"), 12, true)
     SetFont(m.top.findNode("svcHint"), 11, true)
     SetFont(m.top.findNode("lKicker"), 13, true)
@@ -25,7 +28,8 @@ sub init()
     m.allItems = []
     m.rows = []
     m.rowNodes = []
-    m.visRows = 4
+    m.maxRows = 3                                   ' row widgets built; m.visRows is how many fit under the card text
+    m.visRows = 3
     m.svcIndex = 0
     m.svcOffset = 0
     m.cur = invalid
@@ -67,6 +71,7 @@ sub onDirector()
     showDetail(invalid)
     m.top.findNode("name").text = UCase(m.top.director)
     m.top.findNode("meta").text = ""
+    setRole()
     m.state.text = "Loading filmography…"
     m.state.visible = true
     m.top.count = "LOADING"
@@ -106,12 +111,27 @@ sub onFilmography(ev as Object)
     for each it in m.allItems
         if it.services <> invalid and it.services.Count() > 0 then streaming = streaming + 1
     end for
-    meta = ""
-    if m.top.role = "actor" then meta = "ACTOR   ·   "
-    meta = meta + AnyToStr(r.count) + " TITLES   ·   " + AnyToStr(r.span) + "   ·   " + streaming.ToStr() + " ON STREAMING"
+    setRole()
+    meta = AnyToStr(r.count) + " TITLES   ·   " + AnyToStr(r.span) + "   ·   " + streaming.ToStr() + " ON STREAMING"
     if AnyToNum(r.inNexus) > 0 then meta = meta + "   ·   " + AnyToStr(r.inNexus) + " IN NEXUS"
     m.top.findNode("meta").text = meta
     showDecade()
+end sub
+
+' rounded DIRECTOR / ACTOR chip; the counts start right after it
+sub setRole()
+    txt = "DIRECTOR"
+    if m.top.role = "actor" then txt = "ACTOR"
+    lbl = m.top.findNode("roleText")
+    lbl.width = 0
+    lbl.text = txt
+    w = Int(lbl.boundingRect().width) + 8          ' text plus 4 px either side, between the round ends
+    lbl.width = w
+    lbl.translation = [11, 0]
+    lbl.horizAlign = "center"
+    m.top.findNode("roleMid").width = w
+    m.top.findNode("roleEnd").translation = [11 + w, 0]
+    m.top.findNode("meta").translation = [40 + w + 22 + 12, 32]
 end sub
 
 sub onDecade()
@@ -165,17 +185,8 @@ sub showDetail(it as Dynamic)
         renderRows()
         return
     end if
-    m.top.findNode("dPoster").uri = AnyToStr(it.poster)
-    meta = AnyToStr(it.year)
-    if meta = "0" then meta = "Year unknown"
-    meta = meta + "  ·  " + UCase(AnyToStr(it.kind))
-    if AnyToNum(it.episodes) > 0 then meta = meta + "  ·  " + AnyToStr(it.episodes) + " EP" + Plural(Int(AnyToNum(it.episodes)))
-    syn = AnyToStr(it.synopsis)
-    if syn = "" then syn = "No synopsis available."
-    layoutText(AnyToStr(it.title), meta, syn)
     inNexus = AnyToStr(it.nexusId) <> ""
-    m.top.findNode("dBadge").visible = inNexus
-    m.top.findNode("dBadgeText").visible = inNexus
+    layoutCard(it, inNexus)
 
     m.rows = []
     if inNexus then m.rows.Push({ kind: "nexus", name: "NEXUS", action: "PLAY", color: m.t.ochre, sub: "In your catalogue" })
@@ -190,32 +201,151 @@ sub showDetail(it as Dynamic)
     n = m.rows.Count() - 1
     if inNexus then n = n - 1
     if n = 0 then
-        m.top.findNode("watchHead").text = "WHERE TO WATCH  ·  NO STREAMING LISTING"
+        m.top.findNode("watchHead").text = "WHERE TO WATCH  ·  NONE LISTED"
     else
         m.top.findNode("watchHead").text = "WHERE TO WATCH  ·  " + n.ToStr() + " SERVICE" + Plural(n)
     end if
     renderRows()
 end sub
 
-'' Stack title -> year/type -> synopsis in the column next to the cover (title may take 1 or 2 lines)
-sub layoutText(title as String, meta as String, syn as String)
-    t = m.top.findNode("dTitle")
-    mt = m.top.findNode("dMeta")
-    sy = m.top.findNode("dSynopsis")
-    t.text = title
-    mt.text = meta
-    sy.text = syn
-    h = 0
-    r = t.boundingRect()
-    if r <> invalid and r.height <> invalid then h = r.height
-    if h < 18 or h > 60 then h = 24
-    y = h + 2
-    mt.translation = [118, y]
-    y = y + 22
-    sy.translation = [118, y]
-    sy.height = 226 - y
-    sy.maxLines = Int((226 - y) / 17)
+' The card, top to bottom: title (1-2 lines) · year, runtime, age rating, IMDb score + badge · genre chips
+' (In NEXUS first) · synopsis in the space that is left · director · cast chips. Where to watch stays below.
+sub layoutCard(it as Object, inNexus as Boolean)
+    ' Everything is shown in full: the title wraps, the whole synopsis is shown, and Where to watch
+    ' shows as many service rows as fit below (the rest scroll). A very long synopsis uses a smaller font.
+    for each size in [14, 13, 12]
+        if layoutCardAt(it, inNexus, size) then exit for
+    end for
 end sub
+
+' Lays the card out with the synopsis at `synSize`; returns false when not even one service row fits.
+function layoutCardAt(it as Object, inNexus as Boolean, synSize as Integer) as Boolean
+    t = m.top.findNode("dTitle")
+    t.text = AnyToStr(it.title)
+    y = Int(t.boundingRect().height) + 6
+    ' year · runtime · rating · score, then the IMDb badge
+    parts = []
+    yr = AnyToStr(it.year)
+    if yr <> "" and yr <> "0" then parts.Push(yr)
+    if AnyToNum(it.runtime) > 0 then
+        parts.Push(AnyToStr(it.runtime) + " min")
+    else if AnyToStr(it.kind) <> "" then
+        parts.Push(AnyToStr(it.kind))
+    end if
+    if AnyToNum(it.episodes) > 0 then parts.Push(AnyToStr(it.episodes) + " ep")
+    if AnyToStr(it.rating) <> "" then parts.Push(AnyToStr(it.rating))
+    score = AnyToStr(it.imdb)
+    if score <> "" then parts.Push(score)
+    mt = m.top.findNode("dMeta")
+    mt.text = JoinArr(parts, "  ·  ")
+    mt.translation = [0, y]
+    badge = m.top.findNode("dImdb")
+    badge.visible = (score <> "")
+    ' keep the badge on the card: tighter separators first, then the score alone without the badge
+    if badge.visible and mt.boundingRect().width + 8 + 46 > 252 then mt.text = JoinArr(parts, " · ")
+    if badge.visible and mt.boundingRect().width + 8 + 46 > 252 then badge.visible = false
+    badge.translation = [mt.boundingRect().width + 8, y - 1]
+    y = y + 28
+    ' genres as chips, with In NEXUS first when the title is in the catalogue
+    names = []
+    if inNexus then names.Push("In NEXUS")
+    if it.genres <> invalid then
+        for each g in it.genres
+            names.Push(g)
+        end for
+    end if
+    gh = m.top.findNode("dGenres")
+    gh.translation = [0, y]
+    if DirChips(gh, names, 3, inNexus) > 0 then y = y + 38
+    ' the whole synopsis
+    sy = m.top.findNode("dSynopsis")
+    SetFont(sy, synSize)
+    syn = AnyToStr(it.synopsis)
+    if syn = "" then syn = "No synopsis available."
+    sy.text = syn
+    sy.translation = [0, y]
+    y = y + Int(sy.boundingRect().height) + 10
+    ' director and cast
+    dir = AnyToStr(it.director)
+    cast = []
+    if type(it.cast) = "roArray" then cast = it.cast
+    capD = m.top.findNode("dDirCap")
+    nmD = m.top.findNode("dDir")
+    capD.visible = (dir <> "")
+    nmD.visible = (dir <> "")
+    nmD.text = dir
+    capD.translation = [0, y]
+    nmD.translation = [0, y + 15]
+    if dir <> "" then y = y + 38
+    capC = m.top.findNode("dCastCap")
+    capC.visible = (cast.Count() > 0)
+    capC.translation = [0, y]
+    ch = m.top.findNode("dCast")
+    ch.translation = [0, y + 16]
+    DirChips(ch, cast, 3, false)
+    if cast.Count() > 0 then y = y + 50
+    ' Where to watch fills the rest of the card (its hint stays on the card's last line)
+    m.top.findNode("watchHead").translation = [0, y]
+    m.svcHolder.translation = [0, y + 22]
+    rows = Int((452 - (y + 22) + 6) / 50)
+    if rows > m.maxRows then rows = m.maxRows
+    if rows < 1 then
+        m.visRows = 1
+        return false
+    end if
+    m.visRows = rows
+    return true
+end function
+
+' rounded chips on one line, as many as fit (up to max); the first is gold when `firstGold`. Returns how many.
+function DirChips(holder as Object, names as Dynamic, max as Integer, firstGold as Boolean) as Integer
+    holder.removeChildrenIndex(holder.getChildCount(), 0)
+    if names = invalid then return 0
+    x = 0
+    n = 0
+    for each nm in names
+        if n >= max then exit for
+        txt = AnyToStr(nm).Trim()
+        if txt <> "" then
+            lbl = CreateObject("roSGNode", "Label")
+            SetFont(lbl, 13)
+            lbl.text = txt
+            w = Int(lbl.boundingRect().width) + 24
+            if x + w > 252 then exit for
+            bg = m.t.surfaceHi
+            fg = m.t.text
+            if firstGold and n = 0 then
+                bg = m.t.ochre
+                fg = m.t.dark
+            end if
+            l = holder.createChild("Poster")
+            l.uri = "pkg:/images/pill-l.png"
+            l.width = 15
+            l.height = 30
+            l.blendColor = bg
+            l.translation = [x, 0]
+            r = holder.createChild("Rectangle")
+            r.width = w - 30
+            r.height = 30
+            r.color = bg
+            r.translation = [x + 15, 0]
+            e = holder.createChild("Poster")
+            e.uri = "pkg:/images/pill-r.png"
+            e.width = 15
+            e.height = 30
+            e.blendColor = bg
+            e.translation = [x + w - 15, 0]
+            lbl.color = fg
+            lbl.height = 30
+            lbl.vertAlign = "center"
+            lbl.translation = [x + 12, 0]
+            holder.appendChild(lbl)
+            x = x + w + 8
+            n = n + 1
+        end if
+    end for
+    return n
+end function
 
 function Plural(n as Integer) as String
     if n = 1 then return ""
@@ -225,21 +355,25 @@ end function
 ' m.visRows reusable row widgets; the list scrolls through m.rows
 sub buildRowNodes()
     m.rowNodes = []
-    for i = 0 to m.visRows - 1
+    for i = 0 to m.maxRows - 1
         g = m.svcHolder.createChild("Group")
-        g.translation = [0, i * 46]
-        bg = g.createChild("Rectangle")
-        bg.width = 296
-        bg.height = 40
-        edge = g.createChild("Rectangle")
-        edge.width = 4
-        edge.height = 40
-        tile = g.createChild("Rectangle")
-        tile.translation = [12, 6]
+        g.translation = [0, i * 50]
+        bg = g.createChild("Poster")                 ' rounded row, tinted
+        bg.uri = "pkg:/images/round-svc.png"
+        bg.width = 252
+        bg.height = 44
+        edge = g.createChild("Poster")               ' rounded gold outline on the chosen row
+        edge.uri = "pkg:/images/round-svc-ring.png"
+        edge.width = 252
+        edge.height = 44
+        edge.visible = false
+        tile = g.createChild("Poster")
+        tile.uri = "pkg:/images/round-tile.png"
+        tile.translation = [10, 8]
         tile.width = 28
         tile.height = 28
         ini = g.createChild("Label")
-        ini.translation = [12, 6]
+        ini.translation = [10, 8]
         ini.width = 28
         ini.height = 28
         ini.horizAlign = "center"
@@ -247,17 +381,17 @@ sub buildRowNodes()
         ini.color = "0xFFFFFFFF"
         SetFont(ini, 15, true)
         nm = g.createChild("Label")
-        nm.translation = [52, 2]
-        nm.width = 160
-        SetFont(nm, 17, true)
+        nm.translation = [48, 4]
+        nm.width = 130
+        SetFont(nm, 16, true)
         sb = g.createChild("Label")
-        sb.translation = [52, 22]
-        sb.width = 160
-        SetFont(sb, 11, true)
+        sb.translation = [48, 24]
+        sb.width = 130
+        SetFont(sb, 10, true)
         act = g.createChild("Label")
-        act.translation = [210, 0]
+        act.translation = [166, 0]
         act.width = 74
-        act.height = 40
+        act.height = 44
         act.horizAlign = "right"
         act.vertAlign = "center"
         SetFont(act, 12, true)
@@ -268,54 +402,49 @@ end sub
 sub renderRows()
     if m.rowNodes = invalid then return
     active = (m.mode = "services") and m.top.isInFocusChain()
-    for i = 0 to m.visRows - 1
+    for i = 0 to m.maxRows - 1
         w = m.rowNodes[i]
         k = m.svcOffset + i
-        if k >= m.rows.Count() then
+        if i >= m.visRows or k >= m.rows.Count() then
             w.g.visible = false
         else
             r = m.rows[k]
             w.g.visible = true
-            w.tile.color = r.color
+            w.tile.blendColor = r.color
             w.ini.text = Left(r.name, 1)
             if r.kind = "nexus" then w.ini.color = m.t.dark else w.ini.color = "0xFFFFFFFF"
             w.nm.text = r.name
             w.sb.text = UCase(r.sub)
             isOn = active and (k = m.svcIndex)
             if isOn then
-                w.bg.color = m.t.surfaceHi
-                w.edge.color = m.t.ochre
+                w.bg.blendColor = m.t.surfaceHi
+                w.edge.visible = true
                 w.nm.color = m.t.text
                 w.act.color = m.t.ochre
                 w.act.text = r.action + "  ›"
             else
-                w.bg.color = m.t.surface
-                w.edge.color = m.t.surface
+                w.bg.blendColor = m.t.surface
+                w.edge.visible = false
                 w.nm.color = "0xD5CBB9FF"
                 w.act.color = m.t.dim
                 w.act.text = r.action
             end if
             if r.sub = "" then
-                w.nm.translation = [52, 10]
+                w.nm.translation = [48, 12]
             else
-                w.nm.translation = [52, 2]
+                w.nm.translation = [48, 4]
             end if
             w.sb.color = m.t.dim
         end if
     end for
     hint = ""
-    if m.rows.Count() > m.visRows then hint = (m.rows.Count() - m.visRows).ToStr() + " MORE BELOW   ·   "
+    if m.rows.Count() > m.visRows then hint = (m.rows.Count() - m.visRows).ToStr() + " MORE  ·  "
     if active then
-        hint = hint + "OK OPENS   ·   LEFT BACK TO TITLES"
+        hint = hint + "OK OPENS  ·  LEFT BACK"
     else
-        hint = hint + "OK OR RIGHT TO CHOOSE A SERVICE"
+        hint = hint + "RIGHT  ·  WHERE TO WATCH"
     end if
     m.top.findNode("svcHint").text = hint
-    if active then
-        m.top.findNode("panelEdge").color = m.t.ochre
-    else
-        m.top.findNode("panelEdge").color = m.t.blue
-    end if
 end sub
 
 ' Take focus onto this node itself (the grid must let go explicitly or it keeps receiving keys)
@@ -366,7 +495,7 @@ sub activate(r as Object)
         m.top.findNode("lKicker").text = "HAND-OFF  ·  ROKU SEARCH"
         sub1 = "Searching every Roku channel…"
     end if
-    m.top.findNode("lBand").color = r.color
+    m.top.findNode("lBand").blendColor = r.color
     m.top.findNode("lPoster").uri = AnyToStr(it.poster)
     m.top.findNode("lTitle").text = AnyToStr(it.title)
     m.top.findNode("lHint").text = "BACK  RETURNS TO THE FILMOGRAPHY"

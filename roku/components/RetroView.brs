@@ -12,6 +12,13 @@ sub init()
     SetFont(m.top.findNode("nextTitle"), 15)
     SetFont(m.top.findNode("okHint"), 12, true)
     SetFont(m.top.findNode("status"), 18)
+    SetFont(m.top.findNode("liveText"), 11, true)
+    m.tabs = m.top.findNode("tabs")
+    m.all = []                   ' every channel the CDN sent; m.channels = the ones in the current section
+    m.sections = []
+    m.secIdx = 0
+    m.onTabs = false
+    m.dy = 0                     ' the guide moves down when the section tabs sit under the subtitle
     m.grid = m.top.findNode("grid")
     m.ruler = m.top.findNode("ruler")
     m.nowLine = m.top.findNode("nowLine")
@@ -31,7 +38,15 @@ sub init()
 end sub
 
 sub onShow(params as Dynamic)
+    ' Nexus TV: coming in from the menu always starts on the ARD Live tab (back from the player keeps the channel)
+    if params = invalid or params.refresh <> true then
+        m.secIdx = 0
+        m.sel = 0
+        m.first = 0
+        m.onTabs = true
+    end if
     applySection()
+    if m.sections.Count() > 0 then applyView()     ' (after applySection, which resets the subtitle)
     load()
     m.tick.control = "start"
 end sub
@@ -82,7 +97,11 @@ sub onEpg(ev as Object)
     end if
     m.offset = EpochOf(r.now) - NowSecs()
     m.winStart = EpochOf(r.start)
-    m.channels = r.channels
+    m.all = r.channels
+    m.sections = []
+    if r.sections <> invalid then m.sections = r.sections
+    if m.secIdx >= m.sections.Count() then m.secIdx = 0
+    applyView()
     building = false
     for each c in m.channels
         if c.programs = invalid or c.programs.Count() = 0 then building = true
@@ -100,6 +119,80 @@ sub onEpg(ev as Object)
     end if
 end sub
 
+' Nexus TV sections: only the current section's channels are listed (and flipped through in the player)
+sub applyView()
+    if m.sections.Count() = 0 then
+        m.channels = m.all
+        m.tabs.visible = false
+        m.onTabs = false
+        layoutGuide(0)
+        return
+    end if
+    layoutGuide(42)
+    sec = m.sections[m.secIdx]
+    m.channels = []
+    for each c in m.all
+        if AnyToStr(c.section) = AnyToStr(sec.id) then m.channels.Push(c)
+    end for
+    m.top.findNode("sub").text = AnyToStr(sec.subtitle)
+    renderTabs()
+end sub
+
+sub layoutGuide(dy as Integer)
+    m.dy = dy
+    m.top.findNode("info").translation = [40, 136 + dy]
+    m.ruler.translation = [0, 266 + dy]
+    m.grid.translation = [0, 296 + dy]
+end sub
+
+sub renderTabs()
+    m.tabs.visible = true
+    m.tabs.removeChildrenIndex(m.tabs.getChildCount(), 0)
+    focused = m.top.isInFocusChain()
+    x = 0
+    for i = 0 to m.sections.Count() - 1
+        lb = m.tabs.createChild("Label")         ' measured once it is in the scene, then its pill goes under it
+        SetFont(lb, 13, true)
+        lb.text = AnyToStr(m.sections[i].title)
+        w = Int(lb.boundingRect().width) + 24      ' six tabs fit across the guide
+        if w < 60 then w = Len(lb.text) * 9 + 24
+        pill = CreateObject("roSGNode", "Poster")
+        m.tabs.insertChild(pill, m.tabs.getChildCount() - 1)
+        pill.translation = [x, 0]
+        pill.width = w
+        pill.height = 30
+        if i = m.secIdx and m.onTabs and focused then
+            pill.uri = "pkg:/images/btn-fill-round.9.png"
+            pill.blendColor = m.t.ochre
+            lb.color = m.t.dark
+        else if i = m.secIdx then
+            pill.uri = "pkg:/images/btn-fill-round.9.png"
+            pill.blendColor = m.top.accent
+            lb.color = "0xFFFFFFFF"
+        else
+            pill.uri = "pkg:/images/btn-line-round.9.png"
+            pill.blendColor = m.t.line
+            lb.color = m.t.muted
+        end if
+        lb.translation = [x, 0]
+        lb.width = w
+        lb.height = 30
+        lb.horizAlign = "center"
+        lb.vertAlign = "center"
+        x = x + w + 8
+    end for
+end sub
+
+sub switchSection(d as Integer)
+    n = m.secIdx + d
+    if n < 0 or n >= m.sections.Count() then return
+    m.secIdx = n
+    m.sel = 0
+    m.first = 0
+    applyView()
+    render()
+end sub
+
 function hhmm(epoch as Dynamic) as String
     d = CreateObject("roDateTime")
     d.FromSeconds(EpochOf(epoch))
@@ -113,7 +206,8 @@ end function
 
 sub render()
     if m.winStart = invalid then return
-    focused = m.top.isInFocusChain()
+    focused = m.top.isInFocusChain() and not m.onTabs
+    if m.sections.Count() > 0 then renderTabs()
     now = serverNow()
     m.top.findNode("clock").text = hhmm(now)
 
@@ -173,8 +267,19 @@ sub render()
         nm.wrap = true
         nm.maxLines = 2
         nm.text = AnyToStr(ch.name)
-        nm.color = m.t.muted
+        nm.color = m.t.text                                 ' as bright as the channel number
         SetFont(nm, 14, true)
+        if AnyToStr(ch.logo) <> "" then
+            nm.visible = false
+            lg = g.createChild("Poster")
+            ' the CDN sends the logo already fitted (and centred) in a 120 x 38 box, so it is shown 1:1 and never
+            ' stretched: a real Roku fills the Poster's width and height whatever loadDisplayMode says
+            lg.uri = AnyToStr(ch.logoRow)
+            if lg.uri = "" then lg.uri = AnyToStr(ch.logo)
+            lg.translation = [96, Int((m.rowH - 6 - 38) / 2)]
+            lg.width = 120
+            lg.height = 38
+        end if
         if ch.programs = invalid or ch.programs.Count() = 0 then
             pend = g.createChild("Label")
             pend.translation = [m.colX + 12, 0]
@@ -243,7 +348,7 @@ sub render()
     end for
     nx = xFor(now)
     m.nowLine.visible = (nx >= m.colX and nx <= m.colX + m.colW)
-    m.nowLine.translation = [nx, 286]
+    m.nowLine.translation = [nx, 286 + m.dy]
     m.nowLine.height = (last - m.first + 1) * m.rowH + 4
     renderInfo(now)
 end sub
@@ -253,7 +358,33 @@ sub renderInfo(now as Dynamic)
     ch = m.channels[m.sel]
     m.top.findNode("infoAccent").color = AnyToStr(ch.color)
     m.top.findNode("chNum").text = Pad2(Int(AnyToNum(ch.number)))
+    hasLogo = (AnyToStr(ch.logo) <> "")
+    isLive = (ch.live = true)
+    m.top.findNode("chNum").visible = not hasLogo
+    lgo = m.top.findNode("chLogo")
+    lgo.visible = hasLogo
+    if hasLogo then
+        lgo.uri = AnyToStr(ch.logoBig)              ' pre-fitted 96 x 60 box (see the guide rows)
+        if lgo.uri = "" then lgo.uri = AnyToStr(ch.logo)
+    end if
+    m.top.findNode("liveBadge").visible = isLive
+    m.top.findNode("liveText").visible = isLive
+    if isLive then
+        m.top.findNode("chName").translation = [194, 12]
+        m.top.findNode("chName").maxWidth = 426
+    else
+        m.top.findNode("chName").translation = [130, 12]
+        m.top.findNode("chName").maxWidth = 490
+    end if
     nmText = UCase(AnyToStr(ch.name))
+    if isLive then nmText = Pad2(Int(AnyToNum(ch.number))) + "   ·   " + nmText
+    if ch.blocked = true and AnyToStr(ch.section) <> "ard" then
+        nmText = nmText + "   ·   OFF AIR RIGHT NOW"
+    else if ch.blocked = true then
+        nmText = nmText + "   ·   GERMANY ONLY RIGHT NOW"
+    else if AnyToStr(ch.geo) = "partly" then
+        nmText = nmText + "   ·   SOME SHOWS GERMANY ONLY"
+    end if
     if AnyToStr(ch.region) <> "" then nmText = nmText + "   ·   " + UCase(AnyToStr(ch.region))
     if AnyToStr(ch.tagline) <> "" and AnyToStr(ch.region) = "" then nmText = nmText + "   ·   " + UCase(AnyToStr(ch.tagline))
     hint = m.top.findNode("okHint")
@@ -261,10 +392,14 @@ sub renderInfo(now as Dynamic)
         ' leave the hand-off message up
     else if ch.youtube = true then
         hint.text = "OK  OPEN TRAILER IN YOUTUBE"
+    else if ch.blocked = true and AnyToStr(ch.section) <> "ard" then
+        hint.text = "OFF AIR RIGHT NOW"
+    else if ch.blocked = true then
+        hint.text = "GERMANY ONLY RIGHT NOW"
     else
         hint.text = "OK  WATCH LIVE"
     end if
-    m.top.findNode("chName").text = nmText
+    SetTicker(m.top.findNode("chName"), nmText)
     cur = invalid
     nxt = invalid
     if ch.programs <> invalid then
@@ -283,7 +418,7 @@ sub renderInfo(now as Dynamic)
         m.top.findNode("nextTitle").text = ""
         return
     end if
-    m.top.findNode("nowTitle").text = AnyToStr(cur.title)
+    SetTicker(m.top.findNode("nowTitle"), AnyToStr(cur.title))
     m.top.findNode("nowTime").text = "NOW   " + hhmm(cur.start) + " – " + hhmm(cur.end)
     frac = (now - EpochOf(cur.start)) / ((EpochOf(cur.end) - EpochOf(cur.start)) * 1.0)
     if frac < 0 then frac = 0
@@ -310,8 +445,29 @@ end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
     if not press then return false
+    if m.onTabs and m.sections.Count() > 0 then
+        if key = "left" then
+            switchSection(-1)
+        else if key = "right" then
+            switchSection(1)
+        else if key = "down" or key = "OK" then
+            m.onTabs = false
+            renderTabs()
+            render()
+        else if key = "up" then
+            ' stay on the tabs
+        else
+            return false
+        end if
+        return true
+    end if
     if key = "up" then
-        if m.sel > 0 then m.sel = m.sel - 1
+        if m.sel > 0 then
+            m.sel = m.sel - 1
+        else if m.sections.Count() > 0 then
+            m.onTabs = true                  ' up from the top channel: the section tabs
+            renderTabs()
+        end if
         render()
         return true
     else if key = "down" then
@@ -390,4 +546,10 @@ end sub
 sub clearOpening()
     m.opening = invalid
     render()
+end sub
+
+
+' ScrollingLabel restarts its scroll whenever text is set, so only set it when it changes (the panel redraws every 30 s)
+sub SetTicker(lbl as Object, txt as String)
+    if lbl.text <> txt then lbl.text = txt
 end sub

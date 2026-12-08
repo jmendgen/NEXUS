@@ -14,18 +14,15 @@
     <Rectangle width="232" height="130" color="0x353029FF"/>
     <Label id="ph" translation="[10,0]" width="212" height="130" horizAlign="center" vertAlign="center" wrap="true" maxLines="3" color="0x6F6657FF"/>
     <Poster id="poster" width="232" height="130" loadWidth="348" loadHeight="196" loadDisplayMode="scaleToZoom"/>
-    <Rectangle id="lenBg" translation="[180,104]" width="46" height="20" color="0x1E1B17CC"/>
+    <Poster id="lenBg" translation="[180,104]" width="46" height="20" uri="pkg:/images/round-pill-46.png" blendColor="0x1E1B17CC"/>
     <Label id="len" translation="[180,104]" width="46" height="20" horizAlign="center" vertAlign="center" color="0xE8DFCFFF"/>
-    <Rectangle id="badge" translation="[6,6]" width="84" height="20" color="0xC8A45CFF" visible="false"/>
+    <Poster id="badge" translation="[6,6]" width="84" height="20" uri="pkg:/images/round-pill-84.png" blendColor="0xC8A45CFF" visible="false"/>
     <Label id="badgeText" translation="[6,6]" width="84" height="20" horizAlign="center" vertAlign="center" color="0x1E1B17FF" text="PLAYS HERE" visible="false"/>
-    <Rectangle id="wantBg" translation="[202,6]" width="24" height="24" color="0xC8A45CFF" visible="false"/>
+    <Poster id="wantBg" translation="[202,6]" width="24" height="24" uri="pkg:/images/round-circle-24.png" blendColor="0xC8A45CFF" visible="false"/>
     <Poster id="want" translation="[206,10]" width="16" height="16" uri="pkg:/images/glyph-check.png" blendColor="0x1E1B17FF" visible="false"/>
-    <Group id="frame" opacity="0">
-      <Rectangle width="232" height="4" color="0xC8A45CFF"/>
-      <Rectangle translation="[0,126]" width="232" height="4" color="0xC8A45CFF"/>
-      <Rectangle width="4" height="130" color="0xC8A45CFF"/>
-      <Rectangle translation="[228,0]" width="4" height="130" color="0xC8A45CFF"/>
-    </Group>
+    <!-- rounded corners over the thumbnail, then the rounded gold focus frame -->
+    <Poster width="232" height="130" uri="pkg:/images/round-trailer-mask.png"/>
+    <Poster id="frame" width="232" height="130" uri="pkg:/images/round-trailer-frame.png" opacity="0"/>
     <Label id="title" translation="[0,138]" width="232" height="24" color="0xA39883FF"/>
   </children>
 </component>

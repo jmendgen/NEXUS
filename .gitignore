@@ -8,12 +8,20 @@ cdn/media/videos/
 cdn/media/hls/
 # Subtitles ripped from commercial releases
 cdn/media/subtitles/
+# ARD channel logos (ARD's trademarks; Nexus TV's ARD Live section is personal use only)
+cdn/media/images/ard/
 # Third-party commercials (and their scrub sprites); the generated nexus-ad-* spots are kept
 cdn/media/ads/*
 !cdn/media/ads/nexus-ad-*.mp4
 !cdn/media/ads/sprites/
 cdn/media/ads/sprites/*
 !cdn/media/ads/sprites/nexus-ad-*/
+
+# Premium titles: the downloaded sources, the encrypted HLS ladders (large), and the AES keys,
+# signing secret, purchase PIN hash and purchases (cdn/premium.py)
+cdn/premium_src/
+cdn/media/premium/
+cdn/data/premium_state.json
 
 # --- Build outputs ---------------------------------------------------------------------
 dist/
@@ -33,3 +41,7 @@ __pycache__/
 .DS_Store
 cdn/data/imdb/
 cdn/data/trailer_thumbs/
+
+# --- Backed-up demo builds (binary sideload packages) ---------------------------------
+Working Demo Versions/
+cdn/data/testlogs/

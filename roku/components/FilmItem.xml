@@ -16,18 +16,25 @@
     <Rectangle id="phBar" width="140" height="4" color="0x46637FFF"/>
     <Label id="phText" translation="[10,16]" width="120" height="170" wrap="true" maxLines="6" color="0xA39883FF"/>
     <Poster id="poster" width="140" height="210" loadWidth="210" loadHeight="315" loadDisplayMode="scaleToZoom"/>
-    <Rectangle id="badge" width="52" height="18" color="0xC8A45CFF" visible="false"/>
-    <Label id="badgeText" width="52" height="18" horizAlign="center" vertAlign="center" color="0x1E1B17FF" text="NEXUS" visible="false"/>
-    <Rectangle id="yearBg" translation="[90,186]" width="44" height="18" color="0x1E1B17D9"/>
+    <!-- rounded pills: NEXUS badge (top left) and year (bottom right) -->
+    <Group id="badge" translation="[6,6]" visible="false">
+      <Poster width="9" height="18" uri="pkg:/images/pill-l-18.png" blendColor="0xC8A45CFF"/>
+      <Rectangle translation="[9,0]" width="38" height="18" color="0xC8A45CFF"/>
+      <Poster translation="[47,0]" width="9" height="18" uri="pkg:/images/pill-r-18.png" blendColor="0xC8A45CFF"/>
+    </Group>
+    <Label id="badgeText" translation="[6,6]" width="56" height="18" horizAlign="center" vertAlign="center" color="0x1E1B17FF" text="NEXUS" visible="false"/>
+    <Group id="yearBg" translation="[90,186]">
+      <Poster width="9" height="18" uri="pkg:/images/pill-l-18.png" blendColor="0x1E1B17D9"/>
+      <Rectangle id="yearMid" translation="[9,0]" width="26" height="18" color="0x1E1B17D9"/>
+      <Poster id="yearEnd" translation="[35,0]" width="9" height="18" uri="pkg:/images/pill-r-18.png" blendColor="0x1E1B17D9"/>
+    </Group>
     <Label id="year" translation="[90,186]" width="44" height="18" horizAlign="center" vertAlign="center" color="0xE8DFCFFF"/>
     <Group id="dots" translation="[7,190]"/>
-    <!-- focus frame drawn inside the tile so the grid never clips it -->
-    <Group id="frame" opacity="0">
-      <Rectangle width="140" height="4" color="0xC8A45CFF"/>
-      <Rectangle translation="[0,206]" width="140" height="4" color="0xC8A45CFF"/>
-      <Rectangle width="4" height="210" color="0xC8A45CFF"/>
-      <Rectangle translation="[136,0]" width="4" height="210" color="0xC8A45CFF"/>
-    </Group>
+    <!-- rounded corners over the cover, then the rounded focus frame (inside the tile so the grid never clips it) -->
+    <Poster width="140" height="210" uri="pkg:/images/round-poster-mask.png"/>
+    <Poster id="frame" width="140" height="210" uri="pkg:/images/round-poster-frame.png" opacity="0"/>
     <Label id="title" translation="[0,214]" width="140" height="20" color="0xA39883FF"/>
+    <!-- the focused tile shows its whole title, scrolling when it is longer than the tile -->
+    <ScrollingLabel id="titleFull" translation="[0,214]" maxWidth="140" height="20" color="0xE8DFCFFF" visible="false"/>
   </children>
 </component>

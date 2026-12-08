@@ -37,6 +37,27 @@ sub init()
     m.pvUrl = ""
     m.pvIndex = -1
     m.pvKey = ""
+    ' YouTube hand-off (same card and simulator preview as Trailer+)
+    m.handMode = ""              ' "" | "hand" (hand-off card) | "sim" (simulator preview)
+    m.clock = CreateObject("roTimespan")
+    for each id in ["hKicker", "simChip", "simLive", "simTime", "simHint"]
+        SetFont(m.top.findNode(id), 13, true)
+    end for
+    SetFont(m.top.findNode("hTitle"), 30, true)
+    SetFont(m.top.findNode("hSub"), 19, true)
+    SetFont(m.top.findNode("hLink"), 15)
+    SetFont(m.top.findNode("hHint"), 13, true)
+    SetFont(m.top.findNode("simNote"), 15)
+    SetFont(m.top.findNode("simTitle"), 32, true)
+    SetFont(m.top.findNode("simMeta"), 16)
+    m.handTick = m.top.findNode("handTick")
+    m.handTick.observeField("fire", "onHandTick")
+    m.simTick = m.top.findNode("simTick")
+    m.simTick.observeField("fire", "onSimTick")
+    m.simDelay = m.top.findNode("simDelay")
+    m.simDelay.observeField("fire", "startSim")
+    m.simAnim = m.top.findNode("simAnim")
+    m.simAnim.observeField("state", "onSimAnim")
 end sub
 
 sub onShow(params as Dynamic)
@@ -75,18 +96,14 @@ sub buildCards()
         ch = m.channels[i]
         g = m.cardHolder.createChild("Group")
         g.translation = [0, i * 110]
-        frame = g.createChild("Rectangle")
+        frame = g.createChild("Rectangle")           ' gold focus frame (3px), behind the card
         frame.translation = [-3, -3]
         frame.width = 950
         frame.height = 106
         frame.color = m.t.ochre
-        bg = g.createChild("Rectangle")
+        bg = g.createChild("Rectangle")              ' square card (panel / focused)
         bg.width = 944
         bg.height = 100
-        accent = g.createChild("Rectangle")
-        accent.width = 10
-        accent.height = 100
-        accent.color = m.accents[i MOD 3]
         if ch.avatarCustom = true then
             av = g.createChild("Poster")            ' a real picture (custom image or Kick profile photo)
             av.translation = [30, 12]
@@ -128,7 +145,7 @@ sub buildCards()
         name.text = AnyToStr(ch.name)
         name.color = m.t.text
         SetFont(name, 24, true)
-        badge = g.createChild("Rectangle")
+        badge = g.createChild("Rectangle")           ' square badge
         badge.translation = [130, 44]
         badge.width = 72
         badge.height = 22
@@ -171,11 +188,6 @@ sub buildCards()
         desc.color = "0xD5CBB9FF"
         SetFont(desc, 15)
         ' ---- preview window (16:9, right edge): Kick's live thumbnail; the focused card gets live video
-        pvEdge = g.createChild("Rectangle")
-        pvEdge.translation = [771, 4]
-        pvEdge.width = 166
-        pvEdge.height = 92
-        pvEdge.color = m.t.line
         pvBg = g.createChild("Rectangle")
         pvBg.translation = [774, 5]
         pvBg.width = 160
@@ -204,7 +216,7 @@ sub buildCards()
             pvText.text = "LIVE NOW"           ' shown until (or unless) Kick's thumbnail loads on top
             pvText.color = m.t.muted
         end if
-        m.cards.Push({ frame: frame, bg: bg, ring: ring, pvEdge: pvEdge, hasStream: hasStream })
+        m.cards.Push({ frame: frame, bg: bg, ring: ring, hasStream: hasStream })
     end for
     if m.index >= m.cards.Count() then m.index = 0
     render()
@@ -218,7 +230,7 @@ sub buildTiles()
         it = m.yt[i]
         g = m.tileHolder.createChild("Group")
         g.translation = [i * 240, 0]
-        frame = g.createChild("Rectangle")
+        frame = g.createChild("Rectangle")           ' gold focus frame (3px), behind the picture
         frame.translation = [-3, -3]
         frame.width = 230
         frame.height = 132
@@ -274,11 +286,9 @@ sub render()
         if isOn then
             c.bg.color = m.t.surfaceHi
             c.ring.blendColor = m.t.ochre
-            c.pvEdge.color = m.t.ochre
         else
             c.bg.color = m.t.panel
             c.ring.blendColor = m.t.line
-            c.pvEdge.color = m.t.line
         end if
     end for
     for i = 0 to m.tiles.Count() - 1
@@ -295,9 +305,24 @@ sub render()
     end for
 end sub
 
-' ---- YouTube hand-off: the CDN sends ECP "launch 837" (YouTube) to this Roku with the video id
+' ---- YouTube hand-off: the CDN sends ECP "launch 837" (YouTube) to this Roku with the video id.
+' Same card as Trailer+; in the simulator (which can't run other channels) the hand-off is acted out.
 sub openYouTube(it as Object)
-    setStatus("OPENING " + UCase(AnyToStr(it.name)) + " IN YOUTUBE…")
+    m.handItem = it
+    m.top.findNode("hThumb").uri = AnyToStr(it.thumb)
+    m.top.findNode("hTitle").text = AnyToStr(it.name)
+    m.top.findNode("hHint").text = "BACK  RETURNS TO LIVE"
+    m.top.findNode("hSub").text = "Opening in YouTube…"
+    m.top.findNode("hLink").text = "Asking the Roku to switch channels…"
+    m.top.findNode("hBar").width = 0
+    m.top.findNode("hand").visible = true
+    setNavVisible(false)                 ' the side menu is drawn above the views: hide it under the full-screen card
+    m.handMode = "hand"
+    m.handDone = false
+    m.progress = 0
+    m.enteredAt = m.clock.TotalMilliseconds()
+    m.top.findNode("keyTrap").setFocus(true)
+    m.handTick.control = "start"
     ip = ""
     ips = CreateObject("roDeviceInfo").GetIPAddrs()
     if ips <> invalid then
@@ -309,14 +334,101 @@ sub openYouTube(it as Object)
     m.launchTask.observeField("response", "onLaunch")
 end sub
 
+sub onHandTick()
+    m.progress = m.progress + 0.02
+    if m.progress > 0.9 then m.progress = 0.9            ' the CDN's answer fills the bar
+    m.top.findNode("hBar").width = Int(420 * m.progress)
+end sub
+
 sub onLaunch(ev as Object)
+    if m.handMode <> "hand" then return
     r = ev.getData()
-    if r = invalid then return
-    if r.error <> invalid then
-        setStatus(UCase(AnyToStr(r.error)))
-    else
-        setStatus("OPENED IN YOUTUBE")
+    m.handDone = true
+    m.handTick.control = "stop"
+    sb = m.top.findNode("hSub")
+    lk = m.top.findNode("hLink")
+    if r = invalid then r = { ok: false, error: "No answer from the NEXUS CDN" }
+    if r.ok = true then
+        m.top.findNode("hBar").width = 420
+        sb.text = "Opened in YouTube"
+        lk.text = "Deep link sent: YouTube opens on this live stream. NEXUS closes while you watch; reopen it from Home."
+        return
     end if
+    if r.simulator = true then                          ' acted out instead: see startSim
+        m.top.findNode("hBar").width = 420
+        sb.text = "Opening in YouTube…"
+        lk.text = "Simulator: showing what your Roku would do."
+        m.simDelay.control = "start"
+        return
+    end if
+    m.top.findNode("hBar").width = 0
+    sb.text = AnyToStr(r.error)
+    lk.text = "Watch it on the web: youtube.com/watch?v=" + AnyToStr(m.handItem.videoId)
+end sub
+
+' ---------- simulator only: black, the red play mark, then a mock YouTube player showing the stream as live
+sub startSim()
+    if m.handMode <> "hand" then return
+    it = m.handItem
+    m.handMode = "sim"
+    m.simPos = 0
+    m.simPaused = false
+    m.top.findNode("simThumb").uri = AnyToStr(it.thumb)
+    m.top.findNode("simTitle").text = AnyToStr(it.name)
+    meta = AnyToStr(it.author)
+    vt = AnyToStr(it.videoTitle)
+    if vt <> "" and vt <> AnyToStr(it.name) then
+        if meta <> "" then meta = meta + "   ·   "
+        meta = meta + vt
+    end if
+    if meta = "" then meta = "YouTube Live"
+    m.top.findNode("simMeta").text = meta
+    m.top.findNode("simPlay").opacity = 0
+    m.top.findNode("simPlayer").opacity = 0
+    renderSim()
+    m.top.findNode("sim").visible = true
+    m.simAnim.control = "start"
+end sub
+
+sub onSimAnim()
+    if m.simAnim.state = "stopped" and m.handMode = "sim" then
+        m.top.findNode("hand").visible = false
+        m.simTick.control = "start"
+    end if
+end sub
+
+sub onSimTick()
+    if m.simPaused then return
+    m.simPos = m.simPos + 1
+    renderSim()
+end sub
+
+sub renderSim()
+    m.top.findNode("simTime").text = "WATCHING  " + FmtTime(m.simPos)
+    if m.simPaused then
+        m.top.findNode("simHint").text = "OK  PLAY     ·     BACK  RETURNS TO LIVE"
+    else
+        m.top.findNode("simHint").text = "OK  PAUSE     ·     BACK  RETURNS TO LIVE"
+    end if
+end sub
+
+sub closeHandoff()
+    m.handTick.control = "stop"
+    m.simTick.control = "stop"
+    m.simDelay.control = "stop"
+    m.simAnim.control = "stop"
+    m.handMode = ""
+    m.top.findNode("hand").visible = false
+    m.top.findNode("sim").visible = false
+    m.top.findNode("sim").opacity = 0
+    setNavVisible(true)
+    m.top.setFocus(true)
+    render()
+end sub
+
+sub setNavVisible(on as Boolean)
+    nav = m.top.getScene().findNode("nav")
+    if nav <> invalid then nav.visible = on
 end sub
 
 sub setStatus(text as String)
@@ -399,11 +511,30 @@ sub stopPreview()
 end sub
 
 sub onVisible()
-    if not m.top.visible then stopPreview()
+    if not m.top.visible then
+        stopPreview()
+        if m.handMode <> "" then closeHandoff()
+    end if
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
     if not press then return false
+    if m.handMode = "sim" then
+        if key = "back" then
+            closeHandoff()
+        else if key = "OK" or key = "play" then
+            m.simPaused = not m.simPaused
+            if m.simPaused then m.top.findNode("simPlay").opacity = 1 else m.top.findNode("simPlay").opacity = 0
+            renderSim()
+        end if
+        return true
+    end if
+    if m.handMode = "hand" then
+        if key = "back" or key = "left" or (key = "OK" and m.handDone = true and m.clock.TotalMilliseconds() - m.enteredAt > 350) then
+            closeHandoff()
+        end if
+        return true
+    end if
     if m.zone = "kick" then
         if key = "up" then
             if m.index > 0 then m.index = m.index - 1

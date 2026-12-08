@@ -44,16 +44,19 @@ import hls
 import imdb_ratings
 import devperf
 import handoff
+import testenv
 import netmon as netmon_mod
 import shaper as shaper_mod
 import agent_connect
 import agent_run
+import ardlive
 import fast
 import trailers as trailers_mod
 import kickchat
 import radiolive
 import tls
 import mkv
+import premium
 import meter as meter_mod
 import mcp_recs
 import youtube
@@ -111,6 +114,23 @@ class DB:
         for c in self.data["nexustv"]["channels"]:          # configs saved before excludePrefix existed
             if c["id"] in prefixes and "excludePrefix" not in c:
                 c["excludePrefix"] = prefixes[c["id"]]
+        # the FedFlix, Newsreels and Law line-ups were removed; drop them from saved configs
+        self.data["nexustv"]["channels"] = [c for c in self.data["nexustv"]["channels"] if not c["id"].startswith(("fed-", "news-", "law-"))
+                                          and c["id"] not in fast.NEXUS_REMOVED]
+        more = {c["id"]: c for c in fast.NEXUS_MORE}
+        for c in self.data["nexustv"]["channels"]:          # keep section, number and name in step with the code
+            if c["id"] in more:
+                for k in ("section", "number", "name", "series", "region", "nasaplus"):
+                    if k in more[c["id"]]:
+                        c[k] = more[c["id"]][k]
+                c.pop("logo", None)                            # only ARD Live shows logos
+                c.pop("logoV", None)
+        nadded = self.data.setdefault("nexustvAdded", [])  # sections added to an existing Nexus TV config (once each)
+        have = {c["id"] for c in self.data["nexustv"]["channels"]}
+        for c in fast.NEXUS_MORE:
+            if c["id"] not in have and c["id"] not in nadded:
+                self.data["nexustv"]["channels"].append(dict(c, enabled=True, pin=[], exclude=[]))
+                nadded.append(c["id"])
         self.data.setdefault("radio", fast.default_config(fast.RADIO_CHANNELS))
         self.data.setdefault("trailers", fast.default_config(trailers_mod.TRAILER_CHANNELS))
         self.data.setdefault("trailerStats", {})          # viewer -> {genre: trailers opened/watched}
@@ -320,6 +340,9 @@ def public_title(t, base, full=False):
         "description": t.get("description", ""),
         "popularity": t.get("popularity", 0),
         "added": t.get("added", 0),
+        # for Discover's preview card: the director and the first few cast members
+        "director": t.get("director", ""),
+        "cast": [re.sub(r"\s+and\s+.*$|\.$", "", c).strip() for c in (t.get("cast") or [])[:4]],
     }
     if full:
         out.update({
@@ -625,6 +648,77 @@ def https_get(url, timeout=8, headers=None):
     return urllib.request.urlopen(req, timeout=timeout, context=tls.CONTEXT)
 
 
+# --------------------------------------------------------------------------- Internet Archive direct links
+# archive.org/download/... answers every request with a redirect to the data node that holds the file (~0.65 s
+# each time, and the Roku pays it on each range request while an MP4 opens). The CDN resolves the redirect ahead
+# of tuning (guide opened, channel tuned: the current, next and neighbouring programmes), so the Roku goes straight
+# to the file. A resolved link that fails falls back to the archive.org link (tune response "fallbackUrl").
+IA_DL = "https://archive.org/download/"
+IA_DIRECT_TTL = 3 * 3600
+_ia_direct = {}                  # archive.org link -> (resolved at, data-node link)
+_ia_pending = set()
+_ia_lock = threading.Lock()
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+def _ia_resolve(url):
+    opener = urllib.request.build_opener(_NoRedirect, urllib.request.HTTPSHandler(context=tls.CONTEXT))
+    try:
+        with opener.open(urllib.request.Request(url, method="HEAD", headers={"User-Agent": UA}), timeout=8):
+            return None                                    # no redirect: nothing to gain
+    except urllib.error.HTTPError as e:
+        loc = e.headers.get("Location") or ""
+        host = urllib.parse.urlparse(loc).hostname or ""
+        if e.code in (301, 302, 303, 307, 308) and loc.startswith("https://") and host.endswith(".archive.org"):
+            return loc
+    except Exception:  # noqa: BLE001
+        pass
+    return None
+
+
+def ia_direct(url):
+    """The data-node link for an archive.org download link, if it has been resolved recently."""
+    if not url or not url.startswith(IA_DL):
+        return url
+    with _ia_lock:
+        hit = _ia_direct.get(url)
+    return hit[1] if hit and time.time() - hit[0] < IA_DIRECT_TTL else url
+
+
+def ia_prefetch(urls):
+    """Resolve archive.org download links in the background."""
+    todo = []
+    now = time.time()
+    with _ia_lock:
+        for u in dict.fromkeys(urls):
+            if not u or not u.startswith(IA_DL) or u in _ia_pending:
+                continue
+            hit = _ia_direct.get(u)
+            if hit and now - hit[0] < IA_DIRECT_TTL:
+                continue
+            _ia_pending.add(u)
+            todo.append(u)
+    if not todo:
+        return
+
+    def run():
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(6) as ex:
+            for u, d in zip(todo, ex.map(_ia_resolve, todo)):
+                with _ia_lock:
+                    _ia_pending.discard(u)
+                    if d:
+                        _ia_direct[u] = (time.time(), d)
+                    if len(_ia_direct) > 4000:
+                        for k in list(_ia_direct)[:1000]:
+                            _ia_direct.pop(k, None)
+    threading.Thread(target=run, daemon=True).start()
+
+
 # --------------------------------------------------------------------------- subtitles (SRT / WebVTT)
 _TS = re.compile(r"(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})|(\d{1,2}):(\d{2})[,.](\d{1,3})")
 
@@ -856,7 +950,17 @@ def fast_admin(eng, key):
         progs = (eng.pools.get(c["id"]) or {}).get("programs") or []
         st["adOk"] = sum(1 for p in progs if ads_allowed(p.get("license")))
         status[c["id"]] = st
-    return {"channels": db.data[key]["channels"], "status": status}
+    out = {"channels": db.data[key]["channels"], "status": status}
+    if key == "nexustv":                 # the guide's tabs, in order; live channels (ARD, NASA Live) are listed, not edited
+        live = ardlive.channels(db)
+        secs = [("ard", "ARD LIVE", "LIVE FROM GERMANY  ·  {n} ARD CHANNELS  ·  PUBLIC TV")] + list(fast.NEXUS_SECTIONS)
+        count = lambda sid: sum(1 for c in live if (c.get("section") or "ard") == sid) + \
+            sum(1 for c in db.data[key]["channels"] if (c.get("section") or "ia") == sid and c.get("enabled", True))
+        out["sections"] = [{"id": sid, "title": title, "subtitle": sub.format(n=count(sid)),
+                            "live": [{"number": c.get("number"), "name": c["name"], "color": c.get("color")}
+                                     for c in live if (c.get("section") or "ard") == sid]}
+                           for sid, title, sub in secs]
+    return out
 
 
 def renumber_radio():
@@ -868,6 +972,11 @@ def renumber_radio():
     db.data["radio"]["channels"] = arch
     on = lambda c: c.get("enabled", True) is not False
     order = [c for c in live if on(c) and c.get("streamUrl")] + [c for c in arch if on(c)]
+    for c in [c for c in order if c.get("after")]:                 # e.g. a podcast station next to its live station
+        host = next((h for h in order if h.get("id") == c["after"] and h is not c), None)
+        if host:
+            order.remove(c)
+            order.insert(order.index(host) + 1, c)
     order += [c for c in live if c not in order] + [c for c in arch if c not in order]
     changed = False
     for n, c in enumerate(order, 1):
@@ -908,7 +1017,8 @@ class Handler(BaseHTTPRequestHandler):
     # ---- plumbing
     def log_message(self, fmt, *args):
         if "--verbose" in sys.argv or not self.path.startswith(("/media/", "/api/telemetry", "/api/admin/live-stats", "/api/track",
-                                                                                   "/api/device/heartbeat", "/api/admin/device-perf", "/api/stats/client")):
+                                                                                   "/api/device/heartbeat", "/api/admin/device-perf", "/api/stats/client",
+                                                                                   "/api/test/beat", "/api/test/state", "/api/test/image")):
             print("[%s] %s %s" % (time.strftime("%H:%M:%S"), self.address_string(), fmt % args))
 
     @property
@@ -977,9 +1087,15 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/admin", "/admin/index.html"):
                 return self.serve_file(os.path.join(ADMIN_DIR, "index.html"))
             if path.startswith("/media/"):
+                if path.startswith("/media/premium/"):
+                    return self.error(403, "forbidden")
                 return self.serve_media(path[len("/media/"):])
+            if path.startswith("/premium/"):
+                return self.serve_premium(path)
             if path == "/api/health":
                 return self.send_json({"ok": True, "name": "NEXUS CDN", "time": int(time.time())})
+            if path.startswith("/api/test/"):
+                return self.api_test_get(path, q)
             if path == "/api/home":
                 return self.api_home(q)
             if path == "/mcp":
@@ -997,7 +1113,12 @@ class Handler(BaseHTTPRequestHandler):
                 t = db.title(m.group(1))
                 if t and not mcp_recs.allowed_for(t, self.viewer_q(q)[1]):
                     return self.error(403, "Blocked by parental controls")
-                return self.send_json(public_title(t, self.base, full=True)) if t else self.error(404, "not found")
+                if not t:
+                    return self.error(404, "not found")
+                out = public_title(t, self.base, full=True)
+                if t.get("premium"):
+                    out["premium"] = self.premium_info(t, self.viewer_q(q)[0])
+                return self.send_json(out)
             m = re.match(r"^/api/playback/([^/]+)$", path)
             if m:
                 return self.api_playback(m.group(1), q)
@@ -1174,6 +1295,8 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/genres":
                 return self.send_json({"genres": self.genres()})
             # ---- admin reads
+            if path == "/api/admin/premium":
+                return self.send_json(self.premium_admin())
             if path == "/api/admin/db":
                 out = dict(db.data)
                 if "kickApp" in out:                      # never hand the Kick client secret to a browser
@@ -1204,8 +1327,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path, q = self.route()
+        if path.startswith("/api/test/"):
+            return self.api_test_post(path)
         if path == "/mcp":
             return self.api_mcp()
+        if path == "/api/premium/buy":
+            return self.api_premium_buy()
         if path == "/api/watch":
             return self.api_watch()
         if path == "/api/telemetry":
@@ -1393,7 +1520,18 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- public API
     def all_public(self):
-        return [public_title(t, self.base) for t in db.data["titles"] if t.get("published", True)]
+        return [public_title(t, self.base) for t in db.data["titles"] if t.get("published", True) and not t.get("premium")]
+
+    def premium_items(self, vid):
+        """Premium titles for the Home row, each with its price and whether this viewer owns it."""
+        return [dict(public_title(t, self.base), premium=self.premium_info(t, vid))
+                for t in db.data["titles"] if t.get("premium") and t.get("published", True)]
+
+    @staticmethod
+    def premium_info(t, vid):
+        p = t.get("premium") or {}
+        return {"price": p.get("price", ""), "owned": premium.owned(vid, t["id"]),
+                "ready": premium.ready(p.get("key", "")), "pinSet": premium.has_pin()}
 
     def genres(self):
         g = set()
@@ -1412,7 +1550,9 @@ class Handler(BaseHTTPRequestHandler):
         vid, parental = self.viewer_q(q)
         items = [t for t in self.all_public() if mcp_recs.allowed_for(t, parental)]
         by_pop = sorted(items, key=lambda t: -float(t.get("popularity") or 0))
+        prem = [t for t in self.premium_items(vid) if mcp_recs.allowed_for(t, parental)]
         rows = [
+            {"id": "premium", "title": "Premium", "items": prem},
             {"id": "popular", "title": "Popular", "items": [t for t in by_pop if t["type"] != "live"][:20]},
             {"id": "movies", "title": "Movies", "items": [t for t in by_pop if t["type"] == "movie"][:20]},
             {"id": "series", "title": "Popular Series", "items": [t for t in by_pop if t["type"] == "series"][:20]},
@@ -1449,7 +1589,7 @@ class Handler(BaseHTTPRequestHandler):
         rows.sort(key=lambda r: r["id"] != "new")          # New Arrivals always first (stable for the rest)
         self.send_json({"hero": hero, "heroKicker": kicker, "rows": [r for r in rows if r["items"]],
                         "limit": (parental or {}).get("maxRating") or "",
-                        "ids": [t["id"] for t in items]})   # lets the app drop stale continue-watching entries
+                        "ids": [t["id"] for t in items + prem]})   # lets the app drop stale continue-watching entries
 
     # ---- MCP (agentic recommendations)
     def api_live_chat(self, lid, q):
@@ -1652,6 +1792,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.error(404, "not found")
         if not mcp_recs.allowed_for(t, self.viewer_q(q)[1]):
             return self.error(403, "This title is above this TV's parental rating limit")
+        if t.get("premium"):
+            return self.premium_playback(t, q)
         ep_id = (q.get("episode") or [""])[0]
         src, duration, label = t.get("video", ""), int(t.get("runtime", 0)) * 60, t.get("title", "")
         subs = t.get("subtitles", [])
@@ -1725,6 +1867,81 @@ class Handler(BaseHTTPRequestHandler):
             "adaptive": adaptive,
         })
 
+    def premium_admin(self):
+        names = {v: (viewers.get(v) or {}).get("name", "") for v in premium.purchases()}
+        return {"pinSet": premium.has_pin(),
+                "titles": [{"id": t["id"], "title": t.get("title", ""), "price": (t.get("premium") or {}).get("price", ""),
+                            "ready": premium.ready((t.get("premium") or {}).get("key", ""))}
+                           for t in db.data["titles"] if t.get("premium")],
+                "purchases": [{"viewer": v, "name": names.get(v, ""), "titles": sorted(p)}
+                              for v, p in premium.purchases().items() if p]}
+
+    def api_premium_buy(self):
+        b = {str(k).lower(): v for k, v in (self.read_json() or {}).items()}
+        vid, tid = str(b.get("viewer") or "")[:64], str(b.get("id") or "")
+        t = db.title(tid)
+        if not vid or not t or not t.get("premium"):
+            return self.error(400, "unknown premium title")
+        if premium.owned(vid, tid):
+            return self.send_json({"ok": True, "premium": self.premium_info(t, vid)})
+        ok, msg = premium.check_pin(vid, str(b.get("pin") or ""))
+        if not ok:
+            return self.send_json({"ok": False, "error": msg}, 403)
+        premium.buy(vid, tid)
+        print(f"[premium] {vid} bought {tid} ({(t.get('premium') or {}).get('price', '')}, simulated)", flush=True)
+        return self.send_json({"ok": True, "premium": self.premium_info(t, vid)})
+
+    def premium_playback(self, t, q):
+        """A bought premium title: a signed, expiring link to its encrypted HLS ladder. No ads."""
+        vid = self.viewer_q(q)[0]
+        key = (t.get("premium") or {}).get("key", "")
+        if not premium.owned(vid, t["id"]):
+            return self.send_json({"error": "Buy this title first", "needsPurchase": True}, 402)
+        if not premium.ready(key):
+            return self.error(503, "This premium title is still being prepared")
+        url = self.base + premium.master_path(premium.make_token(vid, t["id"], key), key)
+        duration = int(t.get("durationSeconds") or int(t.get("runtime", 0)) * 60)
+        with db.lock:
+            db.data["stats"]["plays"][t["id"]] = db.data["stats"]["plays"].get(t["id"], 0) + 1
+        return self.send_json({"id": t["id"], "episodeId": "", "title": t.get("title", ""), "url": url,
+                               "streamFormat": "hls", "duration": duration, "ads": [], "subtitles": [],
+                               "compatAudio": False, "trick": None, "next": None, "media": None,
+                               "adaptive": {"levels": []}, "drm": "AES-128"})
+
+    def serve_premium(self, path):
+        m = re.match(r"^/premium/([A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]+)/([a-z0-9-]+)/(.+)$", path)
+        if not m:
+            return self.error(404, "not found")
+        token, key, rel = m.groups()
+        if not premium.read_token(token, key):
+            return self.error(403, "This link has expired or the title isn't bought")
+        if rel == "key":
+            k = premium.media_key(key)
+            if not k:
+                return self.error(404, "no key")
+            self.send_response(200)
+            self.cors()
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", "16")
+            self.end_headers()
+            self.wfile.write(k)
+            return
+        full = premium.resolve(key, urllib.parse.unquote(rel))
+        if not full:
+            return self.error(404, "file not found")
+        if full.endswith(".m3u8"):
+            body = premium.playlist(full, f"{self.base}/premium/{token}/{key}/key").encode()
+            self.send_response(200)
+            self.cors()
+            self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+        return self.serve_file(full, cache=True, resource="media/premium/" + key)
+
     # ---- Radio: "live" relay. The stream starts at the broadcast position (fraction f of the file),
     # so players never have to seek into a long VBR MP3 (MP3 decoders resync on the next frame).
     _sizes = {}
@@ -1748,6 +1965,31 @@ class Handler(BaseHTTPRequestHandler):
             "program": dict(self._prog(prog, now), url=ch["streamUrl"], streamFormat="mp3", item="",
                             license=prog["license"], fileDuration=0, stream=stream, piece=piece, remaining=0, live=True),
             "offset": 0, "fromStart": False, "next": None, "ads": [], "now": int(now), "live": True,
+        })
+
+    def radio_episode_tune(self, ch, after):
+        """A podcast-feed station plays on demand: tuning starts the newest episode from the beginning, and when
+        an episode ends the receiver asks for the one after it (?after=<item>), so the episodes run newest first.
+        The audio comes from the publisher's own podcast host through the range relay (nothing is stored)."""
+        cur, nxt = radio.episode_after(ch["id"], after)
+        if not cur:
+            st = radio.status(ch["id"])
+            return self.error(503, "Reading the podcast feed — try again in a minute." if st["building"] or not st["error"]
+                              else st["error"])
+        now = time.time()
+        url = cur["url"]                     # the publisher's podcast host: no archive.org redirect to resolve
+        cur = dict(cur, start=int(now), end=int(now + cur["duration"]))
+        nxt = dict(nxt, start=cur["end"], end=int(cur["end"] + nxt["duration"])) if nxt and nxt["item"] != cur["item"] else None
+        with db.lock:
+            key = "radio:" + ch["id"]
+            db.data["stats"]["plays"][key] = db.data["stats"]["plays"].get(key, 0) + 1
+        self.send_json({
+            "channel": dict({k: ch[k] for k in CHANNEL_EXTRAS if k in ch}, id=ch["id"], number=ch.get("number"),
+                            name=ch["name"], color=ch.get("color")),
+            "program": dict(self._prog(cur, now), url=url, fallbackUrl=cur["url"] if url != cur["url"] else "", streamFormat="mp3", item=cur["item"], license=cur["license"],
+                            fileDuration=cur["duration"], remaining=cur["duration"], onDemand=True,
+                            stream=f"{self.base}/api/radio/stream/episode.mp3?f=0&u=" + urllib.parse.quote(cur["url"], safe="")),
+            "offset": 0, "fromStart": True, "next": self._prog(nxt), "ads": [], "now": int(now),
         })
 
     def radio_live_piece(self, sid):
@@ -1868,6 +2110,58 @@ class Handler(BaseHTTPRequestHandler):
             out["progress"] = round(max(0.0, min(1.0, (now - p["start"]) / max(1, p["end"] - p["start"]))), 3)
         return out
 
+    # ---- Test Environment (NEXUS-TestApp only; see testenv.py)
+    def send_bytes(self, data, ctype, status=200):
+        self.send_response(status)
+        self.cors()
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def api_test_get(self, path, q):
+        arg = lambda k, d="": (q.get(k) or [d])[0]
+        if path == "/api/test/state":
+            return self.send_json(testenv.state())
+        if path == "/api/test/log":
+            text = testenv.log_text(arg("id"))
+            return self.send_text(text) if text is not None else self.error(404, "no log for that run")
+        if path == "/api/test/slow":
+            time.sleep(max(0, min(int(arg("ms", "1000") or 0), 60000)) / 1000.0)
+            return self.send_json({"ok": True, "slow": True})
+        m = re.match(r"^/api/test/image/(\d+)\.png$", path)
+        if m:
+            return self.send_bytes(testenv.png(arg("w", "1920"), arg("h", "1080"), int(m.group(1))), "image/png")
+        if path == "/api/test/bigjson":
+            return self.send_bytes(testenv.bigjson(arg("mb", "24")), "application/json")
+        if path == "/api/test/corrupt.m3u8":
+            return self.send_text(testenv.corrupt_playlist(), "application/vnd.apple.mpegurl")
+        m = re.match(r"^/api/test/corrupt/seg(\d+)\.ts$", path)
+        if m:
+            return self.send_bytes(testenv.corrupt_segment(int(m.group(1))), "video/mp2t")
+        return self.error(404, "not found")          # /api/test/missing.m3u8 on purpose
+
+    def api_test_post(self, path):
+        body = self.read_json() or {}
+        if path == "/api/test/beat":
+            return self.send_json(testenv.beat(self.client_address[0], body))
+        try:
+            if path == "/api/test/run":
+                run = testenv.start(body)
+                return self.send_json({"ok": True, "run": {k: v for k, v in run.items() if k != "plan"}})
+            if path == "/api/test/stop":
+                return self.send_json(testenv.stop(str(body.get("target") or "")))
+            if path == "/api/test/relaunch":
+                return self.send_json(testenv.relaunch(str(body.get("target") or "")))
+            if path == "/api/test/clear":
+                testenv.clear()
+                return self.send_json({"ok": True})
+        except ValueError as e:
+            return self.error(400, str(e))
+        return self.error(404, "not found")
+
     def api_youtube_launch(self):
         body = self.read_json() or {}
         entry = next((e for e in db.data["youtube"] if e.get("id") == body.get("id")), None)
@@ -1881,6 +2175,9 @@ class Handler(BaseHTTPRequestHandler):
                 ip = str(cand)
         except ValueError:
             pass
+        if handoff.simulator(ip):                       # acted out on the TV instead (LiveView startSim)
+            return self.send_json({"ok": False, "simulator": True, "videoId": vid,
+                                   "error": "The simulator can't open other channels (a Roku can)"})
         res = youtube.launch(ip, vid)
         print(f"[youtube] launch {vid} on {ip}: {'ok' if res['ok'] else res.get('error')}")
         return self.send_json(dict(res, roku=ip, videoId=vid), 200 if res["ok"] else 502)
@@ -2068,18 +2365,95 @@ class Handler(BaseHTTPRequestHandler):
                 if c.get("foryou"):
                     g = trl.top_genres(viewer)
                     extra["tagline"] = ("Because you watch " + " & ".join(g[:2])) if g else "Most-viewed new trailers"
+            if eng is nexustv:
+                extra["section"] = c.get("section") or "ia"
             chans.append(dict({k: c[k] for k in CHANNEL_EXTRAS if k in c}, **extra,
                               id=c["id"], number=c.get("number"), name=c["name"], color=c.get("color"),
                               programs=progs, status=eng.status(cid)))
-        self.send_json({"now": int(now), "start": start, "end": end, "channels": chans})
+        if eng is not radio:                              # resolve archive.org links of what's on now and next
+            soon = []
+            for c in eng.channels():
+                cur, nxt = eng.now_next(c["id"], now) if not fast.is_live(c) else (None, None)
+                soon += [p.get("url") for p in (cur, nxt) if p]
+            ia_prefetch(soon)
+        out = {"now": int(now), "start": start, "end": end, "channels": chans}
+        if eng is nexustv:
+            out.update(self.ard_epg(start, end, chans))
+        self.send_json(out)
+
+    def live_logos(self, c):
+        """ARD logos sit in media/images/ard (personal use, git-ignored). No other channel shows a logo."""
+        d = c.get("logoDir") or "ard"
+        if not c.get("logo") or d != "ard":                  # only ARD Live shows logos; every other channel shows its name
+            return {"logo": "", "logoRow": "", "logoBig": ""}
+        stem = f"{self.base}/media/images/{d}/{c['logo'][:-4]}"
+        v = "3" if d == "ard" else "1"
+        return {"logo": stem + ".png", "logoRow": f"{stem}-row.png?v={v}", "logoBig": f"{stem}-big.png?v={v}"}
+
+    def ard_epg(self, start, end, ia_chans):
+        """Nexus TV: the live channels (ARD Live, personal use; NASA Live) and the Internet Archive sections, one tab each."""
+        live = ardlive.channels(db)
+        if not live:
+            return {}
+        if not any(ardlive._cache.get(c.get("ardId", "")) for c in live if c.get("ardId")):
+            ardlive.warm(db, https_get)                        # first guide request: every channel at once
+            ardlive.warm_available(db, https_get)
+        out = []
+        for c in live:
+            progs = [{k: p[k] for k in ("title", "show", "start", "end", "duration")}
+                     for p in ardlive.programmes(c, https_get) if p["end"] > start and p["start"] < end]
+            if not progs:                                      # no times listed (DW, NASA Live): one live block
+                progs = [{"title": c["name"] + "  ·  live", "show": c.get("show", ""), "start": start, "end": end,
+                          "duration": end - start}]
+            out.append(dict(self.live_logos(c), id=c["id"], number=c.get("number"), name=c["name"], color=c.get("color"),
+                            region=c.get("region", ""), live=True, section=c.get("section") or "ard", geo=c.get("geo") or "",
+                            blocked=ardlive.available(c, https_get) is False, programs=progs,
+                            status={"programs": len(progs), "building": False, "error": ""}))
+        order = ["ard"] + [x[0] for x in fast.NEXUS_SECTIONS]      # every section numbers its channels from 1
+        chans = sorted(out + ia_chans, key=lambda c: (order.index(c["section"]) if c["section"] in order else 99,
+                                                     c.get("number") or 999))
+        n_ard = sum(1 for c in chans if c["section"] == "ard")
+        sections = [{"id": "ard", "title": f"ARD LIVE  ·  {n_ard}",
+                     "subtitle": f"LIVE FROM GERMANY  ·  {n_ard} ARD CHANNELS  ·  PUBLIC TV"}]
+        for sid, title, sub in fast.NEXUS_SECTIONS:
+            n = sum(1 for c in chans if c["section"] == sid)
+            if n:
+                sections.append({"id": sid, "title": f"{title}  ·  {n}", "subtitle": sub.format(n=n)})
+        return {"channels": chans, "sections": sections}
+
+    def ard_tune(self, c):
+        """An ARD Live channel: ARD's own HLS stream, played live (no schedule offset, no NEXUS ads)."""
+        now = time.time()
+        if ardlive.available(c, https_get) is False:
+            if (c.get("section") or "ard") != "ard":
+                return self.error(503, f"{c['name']} isn't reachable right now. It is checked again every few minutes.")
+            return self.error(451, f"ARD isn't streaming {c['name']} outside Germany right now. "
+                                   "It is checked again every few minutes.")
+        cur, nxt = ardlive.now_next(c, https_get, now)
+        if not cur:
+            cur = {"title": c["name"] + "  ·  live", "show": "", "start": int(now), "end": int(now) + 1800, "duration": 1800}
+        with db.lock:
+            key = "nexustv:" + c["id"]
+            db.data["stats"]["plays"][key] = db.data["stats"]["plays"].get(key, 0) + 1
+        self.send_json({
+            "channel": {"id": c["id"], "number": c.get("number"), "name": c["name"], "color": c.get("color"),
+                        "logo": self.live_logos(c)["logo"], "live": True},
+            "program": dict(self._prog(cur, now), url=c["streamUrl"], streamFormat="hls", live=True, item="", license="",
+                            fileDuration=0, stream=None, remaining=round(cur["end"] - now, 1)),
+            "offset": 0, "fromStart": False, "live": True, "next": self._prog(nxt), "ads": [], "now": int(now),
+        })
 
     def api_fast_tune(self, cid, q, eng=None):
         eng = eng or tv
+        if eng is nexustv and ardlive.channel(db, cid):
+            return self.ard_tune(ardlive.channel(db, cid))
         ch = eng.channel(cid)
         if not ch:
             return self.error(404, "no such channel")
         if eng is radio and fast.is_live(ch):
             return self.radio_live_tune(ch, (q.get("meta") or [""])[0] == "1")
+        if eng is radio and ch.get("feed"):
+            return self.radio_episode_tune(ch, (q.get("after") or [""])[0])
         if eng is trl and ch.get("source") == "kinocheck":
             return self.error(409, "This channel's trailers open in the YouTube app.")
         now = time.time()
@@ -2102,6 +2476,8 @@ class Handler(BaseHTTPRequestHandler):
         # Retro TV: every programme may carry ads. Nexus TV: only programmes whose licence allows commercial
         # use (most of its shows are CC NonCommercial and stay ad-free). Radio never carries ads.
         ad_ok = eng is tv or (eng in (nexustv, trl) and ads_allowed(cur.get("license")))
+        if ch.get("ads") is False:                       # NASA TV, Newsreels, FedFlix, Blender: short films, no ad breaks
+            ad_ok = False
         if ad_ok and s.get("adsEnabled", True):
             ctx = ad_context(None, self.viewer_q(q)[0])
             # Trailer+: a trailer lasts two minutes, so one short ad at most (TRAILER_AD_MAX seconds)
@@ -2115,10 +2491,28 @@ class Handler(BaseHTTPRequestHandler):
         with db.lock:
             key = eng.key + ":" + cid
             db.data["stats"]["plays"][key] = db.data["stats"]["plays"].get(key, 0) + 1
+        url = cur["url"] if eng is radio else ia_direct(cur["url"])
+        if url.startswith(IA_DL):                         # not resolved yet: do it now; the Roku would wait for the
+            d = _ia_resolve(url)                          # redirect anyway, and its later range requests skip it
+            if d:
+                with _ia_lock:
+                    _ia_direct[url] = (time.time(), d)
+                url = d
+        if eng is not radio:                              # the next programme and the channels either side
+            ids = [c["id"] for c in eng.channels() if not fast.is_live(c)]
+            near = []
+            if cid in ids:
+                i = ids.index(cid)
+                for j in (i - 1, i + 1):
+                    if 0 <= j < len(ids):
+                        n_cur, _ = eng.now_next(ids[j], now)
+                        if n_cur:
+                            near.append(n_cur.get("url"))
+            ia_prefetch([(nxt or {}).get("url")] + near)
         self.send_json({
             "channel": dict({k: ch[k] for k in CHANNEL_EXTRAS if k in ch},
                             id=cid, number=ch.get("number"), name=ch["name"], color=ch.get("color")),
-            "program": dict(self._prog(cur, now), url=cur["url"], streamFormat=cur.get("format") if eng is radio else "mp4",
+            "program": dict(self._prog(cur, now), url=url, fallbackUrl=cur["url"] if url != cur["url"] else "", streamFormat=cur.get("format") if eng is radio else ("hls" if cur.get("format") == "hls" else "mp4"),
                             item=cur["item"], license=cur["license"],
                             fileDuration=cur.get("fileDuration", cur["duration"]),
                             stream=(f"{self.base}/api/radio/stream/live.mp3?f={(now - cur['start']) / max(1.0, cur['duration']):.4f}&u="
@@ -2233,7 +2627,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def vmap(self, tid, viewer=""):
         t = db.title(tid)
-        dur = int((t or {}).get("runtime", 0)) * 60
+        # the real video length when it's known (the listed runtime is the film's, the file may be a clip)
+        dur = int((t or {}).get("durationSeconds") or int((t or {}).get("runtime", 0)) * 60)
         s = build_ad_schedule(t, dur, self.base, viewer) if t else {"preroll": [], "midrolls": []}
         vq = f"?viewer={urllib.parse.quote(viewer)}" if viewer else ""
         breaks = []
@@ -2533,6 +2928,18 @@ class Handler(BaseHTTPRequestHandler):
             except (TypeError, ValueError):
                 return self.error(400, "bad webhook port")
             return self.send_json(dict(kick.status(), ok=True))
+        if path == "/api/admin/premium" and method == "PUT":
+            body = self.read_json() or {}
+            try:
+                if body.get("pin") is not None:
+                    premium.set_pin(str(body["pin"]))
+            except ValueError as e:
+                return self.error(400, str(e))
+            if body.get("clearPin"):
+                premium.clear_pin()
+            if body.get("resetPurchases"):
+                premium.reset_purchases(str(body.get("viewer") or "") or None)
+            return self.send_json(self.premium_admin())
         if path == "/api/admin/settings" and method == "PUT":
             body = self.read_json()
             if not isinstance(body, dict):
@@ -2583,6 +2990,8 @@ class Handler(BaseHTTPRequestHandler):
                 for idx, i in enumerate(items):
                     if i.get("id") == oid:
                         body["id"] = oid
+                        if i.get("premium") and "premium" not in body:   # the title form has no premium fields
+                            body["premium"] = i["premium"]
                         items[idx] = body
                         db.save()
                         return self.send_json(body)
@@ -2633,6 +3042,8 @@ def main():
     nexustv = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "nexustv_cache.json"), key="nexustv",
                               defaults=fast.NEXUS_CHANNELS)
     nexustv.warm()
+    threading.Thread(target=ardlive.warm, args=(db, https_get), daemon=True).start()
+    threading.Thread(target=ardlive.warm_available, args=(db, https_get), daemon=True).start()
     global radio
     radio = fast.FastEngine(db, https_get, os.path.join(DATA_DIR, "radio_cache.json"), key="radio", defaults=fast.RADIO_CHANNELS,
                             live_key="radioLive")
@@ -2654,6 +3065,7 @@ def main():
     warm_hls()
     global kick
     kick = kickchat.KickChat(db)
+    testenv.init(DATA_DIR, is_simulator, devperf)
     kick.start_listener()
     srv = ThreadingHTTPServer((args.host, args.port), Handler)
     srv.daemon_threads = True

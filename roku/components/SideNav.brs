@@ -5,8 +5,8 @@ sub init()
         { label: "Home", icon: "pkg:/images/icon-home.png", color: m.t.red },
         { label: "Discover", icon: "pkg:/images/icon-discover.png", color: m.t.blue },
         { label: "Live", icon: "pkg:/images/icon-live.png", color: m.t.ochre },
-        { label: "Trailer+", icon: "pkg:/images/icon-trailers.png", color: "0xC8A45CFF" },
         { label: "Nexus TV", icon: "pkg:/images/icon-nexustv.png", color: "0xE04A3FFF", idle: "0xB0453CFF" },
+        { label: "Trailer+", icon: "pkg:/images/icon-trailers.png", color: "0xC8A45CFF" },
         { label: "Radio", icon: "pkg:/images/icon-radio.png", color: "0xE8611AFF" },
         { label: "Music", icon: "pkg:/images/icon-music.png", color: m.t.red },
         { label: "Settings", icon: "pkg:/images/icon-settings.png", color: m.t.olive }

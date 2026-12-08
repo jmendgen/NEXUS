@@ -23,11 +23,11 @@
       <Label id="heroSyn" translation="[40,168]" width="560" wrap="true" maxLines="2" lineSpacing="2" color="0xCFC6B6FF"/>
       <!-- hero buttons: OK = the filled one, ✱ (options) = the outlined one -->
       <Group id="chips" translation="[40,182]" visible="false">
-        <Poster id="okBg" width="180" height="34" uri="pkg:/images/btn-fill.9.png" blendColor="0xC8A45CFF"/>
+        <Poster id="okBg" width="180" height="34" uri="pkg:/images/btn-fill-round.9.png" blendColor="0xC8A45CFF"/>
         <Poster id="okIcon" translation="[12,9]" width="16" height="16" uri="pkg:/images/glyph-yt.png" blendColor="0x1E1B17FF"/>
         <Label id="okText" translation="[36,0]" height="34" vertAlign="center" color="0x1E1B17FF"/>
         <Group id="wantBtn">
-          <Poster id="wantBg" width="140" height="34" uri="pkg:/images/btn-line.9.png" blendColor="0x8A806EFF"/>
+          <Poster id="wantBg" width="140" height="34" uri="pkg:/images/btn-line-round.9.png" blendColor="0x8A806EFF"/>
           <Poster id="wantIcon" translation="[12,9]" width="16" height="16" uri="pkg:/images/glyph-bookmark.png" blendColor="0xE8DFCFFF"/>
           <Label id="wantText" translation="[34,0]" height="34" vertAlign="center" color="0xE8DFCFFF"/>
           <Poster id="wantStar" translation="[130,11]" width="12" height="12" uri="pkg:/images/glyph-asterisk.png" blendColor="0xE8DFCFFF"/>
@@ -44,10 +44,10 @@
     <!-- YouTube hand-off: the same card as Discover's "Where to watch" (screen coordinates: the view sits at x 256) -->
     <Group id="hand" translation="[-256,0]" visible="false">
       <Rectangle width="1280" height="720" color="0x1E1B17F2"/>
-      <Rectangle translation="[240,180]" width="800" height="360" color="0xCC0000FF"/>
-      <Rectangle translation="[240,180]" width="800" height="6" color="0xC8A45CFF"/>
+      <Poster translation="[240,180]" width="800" height="360" uri="pkg:/images/round-band.png" blendColor="0xCC0000FF"/>
       <Rectangle translation="[276,222]" width="288" height="162" color="0x00000055"/>
       <Poster id="hThumb" translation="[276,222]" width="288" height="162" loadWidth="480" loadHeight="270" loadDisplayMode="scaleToZoom"/>
+      <Poster translation="[276,222]" width="288" height="162" uri="pkg:/images/round-hand-thumb.png" blendColor="0xCC0000FF"/>
       <Label id="hKicker" translation="[592,222]" width="420" color="0xFFFFFFCC" text="HAND-OFF  ·  YOUTUBE"/>
       <Label id="hTitle" translation="[592,248]" width="420" wrap="true" maxLines="2" color="0xFFFFFFFF"/>
       <Label id="hSub" translation="[592,330]" width="420" wrap="true" maxLines="2" color="0xFFFFFFFF"/>

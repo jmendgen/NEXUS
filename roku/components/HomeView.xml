@@ -10,9 +10,10 @@
   <children>
     <!-- hero: metadata of the focused title -->
     <Group id="hero">
-      <Poster id="heroBg" translation="[344,0]" width="680" height="330" loadWidth="1020" loadHeight="495" loadDisplayMode="scaleToZoom"/>
-      <Poster translation="[344,0]" width="460" height="330" uri="pkg:/images/home-fade-left.png" loadDisplayMode="scaleToFill"/>
-      <Poster translation="[344,170]" width="680" height="160" uri="pkg:/images/home-fade-bottom.png" loadDisplayMode="scaleToFill"/>
+      <!-- 16:9 like the uploaded backdrops, so the whole picture shows (a wider box cropped its top and bottom) -->
+      <Poster id="heroBg" translation="[437,0]" width="587" height="330" loadWidth="880" loadHeight="495" loadDisplayMode="scaleToZoom"/>
+      <Poster translation="[437,0]" width="460" height="330" uri="pkg:/images/home-fade-left.png" loadDisplayMode="scaleToFill"/>
+      <Poster translation="[437,170]" width="587" height="160" uri="pkg:/images/home-fade-bottom.png" loadDisplayMode="scaleToFill"/>
       <Rectangle translation="[40,44]" width="36" height="4" color="0xC8A45CFF"/>
       <Label id="kicker" translation="[88,34]" width="560" color="0xA39883FF" text="FEATURED"/>
       <Label id="heroTitle" translation="[40,58]" width="600" height="56" color="0xE8DFCFFF"/>

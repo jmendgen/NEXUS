@@ -22,14 +22,20 @@
     <Label id="head" translation="[40,56]" width="500" color="0xE8DFCFFF" text="Retro TV"/>
     <Label id="sub" translation="[40,104]" width="700" color="0xA39883FF" text="FREE CLASSIC CHANNELS  ·  PUBLIC DOMAIN  ·  INTERNET ARCHIVE"/>
     <Label id="clock" translation="[684,62]" width="300" horizAlign="right" color="0xE8DFCFFF"/>
+    <!-- Nexus TV: guide sections (ARD Live / Internet Archive); built in code when the CDN sends sections -->
+    <Group id="tabs" translation="[40,128]" visible="false"/>
 
     <!-- now-playing panel for the highlighted channel -->
     <Group id="info" translation="[40,136]">
       <Rectangle width="944" height="112" color="0x2A2620FF"/>
       <Rectangle id="infoAccent" width="8" height="112" color="0xD9822BFF"/>
       <Label id="chNum" translation="[24,14]" width="90" height="84" vertAlign="center" horizAlign="center" color="0xE8DFCFFF"/>
-      <Label id="chName" translation="[130,12]" width="495" color="0xA39883FF"/>
-      <Label id="nowTitle" translation="[130,34]" width="600" color="0xE8DFCFFF"/>
+      <Poster id="chLogo" translation="[22,26]" width="96" height="60" visible="false"/>
+      <Poster id="liveBadge" translation="[130,12]" width="54" height="16" uri="pkg:/images/round-pill-54.png" blendColor="0xE04A3FFF" visible="false"/>
+      <Label id="liveText" translation="[130,12]" width="54" height="16" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" text="LIVE" visible="false"/>
+      <!-- channel line and title stop short of the NEXT column at x=640; longer text scrolls as a ticker -->
+      <ScrollingLabel id="chName" translation="[130,12]" maxWidth="490" height="18" color="0xA39883FF"/>
+      <ScrollingLabel id="nowTitle" translation="[130,34]" maxWidth="490" height="32" color="0xE8DFCFFF"/>
       <Label id="nowTime" translation="[130,70]" width="240" color="0xC8A45CFF"/>
       <Poster id="pbBg" translation="[300,77]" width="300" height="5" uri="pkg:/images/solid.png" loadDisplayMode="scaleToFill" blendColor="0x4A4238FF"/>
       <Poster id="pb" translation="[300,77]" width="1" height="5" uri="pkg:/images/solid.png" loadDisplayMode="scaleToFill" blendColor="0xD9822BFF"/>

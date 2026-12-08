@@ -41,5 +41,18 @@
         focusBitmapUri="pkg:/images/solid.png" focusBitmapBlendColor="0xC8A45CFF"
         focusFootprintBitmapUri="pkg:/images/solid.png" focusFootprintBlendColor="0x433C33FF"/>
     </Group>
+
+    <!-- Premium purchase: PIN pad. UP/DOWN change the digit, LEFT/RIGHT move, OK buys, BACK cancels -->
+    <Group id="pad" visible="false">
+      <Rectangle width="1280" height="720" color="0x1E1B17E6"/>
+      <Poster translation="[360,150]" width="560" height="400" uri="pkg:/images/round-set-pad.png" blendColor="0x2A2620FF"/>
+      <Label id="padHead" translation="[360,180]" width="560" horizAlign="center" color="0xC8A45CFF"/>
+      <Label id="padTitle" translation="[360,208]" width="560" horizAlign="center" color="0xE8DFCFFF" text="Enter your purchase PIN"/>
+      <Group id="digits" translation="[440,256]"/>
+      <Label id="padError" translation="[360,372]" width="560" horizAlign="center" color="0xB4553CFF"/>
+      <Label id="padNote" translation="[400,406]" width="480" horizAlign="center" wrap="true" maxLines="2" color="0xA39883FF"
+        text="Protected with AES-128 encryption. Plays on this TV once bought. Simulated purchase: no money is charged."/>
+      <Label id="padHint" translation="[360,500]" width="560" horizAlign="center" color="0x6F6657FF" text="UP / DOWN  DIGIT   ·   LEFT / RIGHT  MOVE   ·   OK  BUY   ·   BACK  CANCEL"/>
+    </Group>
   </children>
 </component>

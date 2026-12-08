@@ -41,8 +41,10 @@ sub init()
     m.mode = "filters"   ' filters | dropdown | grid
     m.loaded = false
     buildButtons()
+    initCard()
 
     m.grid.observeField("itemSelected", "onGridSelect")
+    m.grid.observeField("itemFocused", "onGridFocus")
     m.ddList.observeField("itemSelected", "onDropdownSelect")
     m.top.observeField("focusedChild", "renderButtons")
 end sub
@@ -151,6 +153,7 @@ sub applyDirector()
     isOn = (k >= 0)
     m.dirView.visible = isOn
     m.grid.visible = not isOn
+    if isOn then m.card.visible = false
     if isOn then
         m.empty.visible = false
         if k = m.ACT then m.dirView.role = "actor" else m.dirView.role = "director"
@@ -177,7 +180,8 @@ sub buildButtons()
     for i = 0 to m.filters.Count() - 1
         g = holder.createChild("Group")
         g.translation = [i * m.btnPitch, 0]
-        bg = g.createChild("Rectangle")
+        bg = g.createChild("Poster")           ' rounded, tinted with blendColor
+        bg.uri = "pkg:/images/round-btn.png"
         bg.width = m.btnW
         bg.height = m.btnH
         cap = g.createChild("Label")
@@ -206,12 +210,12 @@ sub renderButtons()
         b.valLbl.text = f.options[f.index][0]
         focused = (i = m.btnIndex) and (m.mode = "filters" or m.mode = "dropdown") and m.top.isInFocusChain()
         if focused then
-            b.bg.color = m.t.ochre
+            b.bg.blendColor = m.t.ochre
             b.cap.color = "0x1E1B17AA"
             b.valLbl.color = m.t.dark
             b.caret.blendColor = m.t.dark
         else
-            b.bg.color = m.t.surface
+            b.bg.blendColor = m.t.surface
             b.cap.color = m.t.muted
             b.valLbl.color = m.t.text
             b.caret.blendColor = m.t.muted
@@ -229,7 +233,9 @@ sub openDropdown()
     m.ddList.content = c
     rows = f.options.Count()
     if rows > 9 then rows = 9
-    m.top.findNode("ddBg").height = rows * m.ddRow + 16
+    h = rows * m.ddRow + 16
+    m.top.findNode("ddBg").height = h - 28
+    m.top.findNode("ddBottom").translation = [0, h - 14]
     x = 40 + m.btnIndex * m.btnPitch
     if x > 984 - m.ddW then x = 984 - m.ddW             ' keep the list on screen
     m.dropdown.translation = [x, 118 + m.btnH + 6]
@@ -309,6 +315,8 @@ sub showItems(items as Object, emptyText as String)
     end for
     m.grid.content = c
     n = items.Count()
+    m.card.visible = (n > 0)
+    if n > 0 then showCard(items[0])
     m.empty.visible = (n = 0)
     m.empty.text = emptyText
     if n = 1 then
@@ -321,6 +329,143 @@ sub showItems(items as Object, emptyText as String)
         m.top.setFocus(true)
         renderButtons()
     end if
+end sub
+
+' ---------- preview card (the focused title, like the Home hero)
+sub initCard()
+    m.card = m.top.findNode("card")
+    m.cardBg = m.top.findNode("cardBg")
+    SetFont(m.top.findNode("cardTitle"), 24, true)
+    SetFont(m.top.findNode("cardMeta"), 15, true)
+    SetFont(m.top.findNode("cardScore"), 15, true)
+    SetFont(m.top.findNode("cardDirCap"), 11, true)
+    SetFont(m.top.findNode("cardDir"), 16, true)
+    SetFont(m.top.findNode("cardCastCap"), 11, true)
+    SetFont(m.top.findNode("cardHint"), 11, true)
+end sub
+
+sub onGridFocus()
+    if m.grid.content = invalid then return
+    n = m.grid.content.getChild(m.grid.itemFocused)
+    if n <> invalid then showCard(n.raw)
+end sub
+
+sub showCard(it as Object)
+    if it = invalid then return
+    m.top.findNode("cardTitle").text = AnyToStr(it.title)
+    ' year · runtime · age rating, then the IMDb badge and score
+    parts = []
+    if AnyToStr(it.year) <> "" then parts.Push(AnyToStr(it.year))
+    if AnyToNum(it.runtime) > 0 then parts.Push(AnyToStr(it.runtime) + " min")
+    if AnyToStr(it.rating) <> "" then parts.Push(AnyToStr(it.rating))
+    meta = m.top.findNode("cardMeta")
+    ' the IMDb score follows the age rating, with the IMDb badge to its right
+    if AnyToStr(it.imdb) <> "" then parts.Push(AnyToStr(it.imdb))
+    meta.text = JoinArr(parts, "  ·  ")
+    imdb = m.top.findNode("cardImdb")
+    score = m.top.findNode("cardScore")
+    score.text = ""
+    if AnyToStr(it.imdb) <> "" then
+        imdb.translation = [20 + meta.boundingRect().width + 8, 176]
+        imdb.visible = true
+    else
+        imdb.visible = false
+    end if
+    chips(m.top.findNode("cardGenres"), it.genres, 3)
+    m.top.findNode("cardDesc").text = AnyToStr(it.description)
+    dir = AnyToStr(it.director)
+    m.top.findNode("cardDir").text = dir
+    m.top.findNode("cardDirCap").visible = (dir <> "")
+    m.top.findNode("cardDir").visible = (dir <> "")
+    cast = []
+    if type(it.cast) = "roArray" then cast = it.cast
+    chips(m.top.findNode("cardCast"), cast, 3)
+    m.top.findNode("cardCastCap").visible = (cast.Count() > 0)
+    bd = AnyToStr(it.backdrop)
+    if bd = "" then bd = AnyToStr(it.poster)
+    if m.cardBg.uri <> bd then m.cardBg.uri = bd
+    ' the whole title and description are shown: a smaller description font first, and for the
+    ' longest descriptions a shorter picture band (the picture always stays)
+    for each f in [[164, 15], [164, 14], [164, 13], [100, 14], [100, 13], [100, 12]]
+        if layoutCard(f[0], f[1], dir <> "", cast.Count() > 0) then exit for
+    end for
+end sub
+
+' Positions the card text top to bottom under a picture band `band` px tall; false if it runs past the hint line.
+function layoutCard(band as Integer, descSize as Integer, hasDir as Boolean, hasCast as Boolean) as Boolean
+    m.cardBg.height = band
+    top = m.top.findNode("cardTop")
+    top.height = band
+    if band = 164 then top.uri = "pkg:/images/round-card-top.png" else top.uri = "pkg:/images/round-card-top-short.png"
+    t = m.top.findNode("cardTitle")
+    th = Int(t.boundingRect().height)
+    t.translation = [20, band + 6 - th]               ' the title sits on the picture's faded lower edge
+    y = band + 12
+    meta = m.top.findNode("cardMeta")
+    meta.translation = [20, y]
+    imdb = m.top.findNode("cardImdb")
+    ' keep the badge on the card: tighter separators first, then the score alone without the badge
+    if imdb.visible and meta.boundingRect().width + 8 + 46 > 252 then meta.text = meta.text.Replace("  ·  ", " · ")
+    if imdb.visible and meta.boundingRect().width + 8 + 46 > 252 then imdb.visible = false
+    imdb.translation = [20 + meta.boundingRect().width + 8, y]
+    y = y + 34
+    m.top.findNode("cardGenres").translation = [20, y]
+    if m.top.findNode("cardGenres").getChildCount() > 0 then y = y + 42
+    d = m.top.findNode("cardDesc")
+    SetFont(d, descSize)
+    d.translation = [20, y]
+    y = y + Int(d.boundingRect().height) + 10
+    m.top.findNode("cardDirCap").translation = [20, y]
+    m.top.findNode("cardDir").translation = [20, y + 18]
+    if hasDir then y = y + 48
+    m.top.findNode("cardCastCap").translation = [20, y]
+    m.top.findNode("cardCast").translation = [20, y + 20]
+    if hasCast then y = y + 52
+    return y <= 470
+end function
+
+' rounded chips on one line, as many as fit (up to max)
+sub chips(holder as Object, names as Dynamic, max as Integer)
+    holder.removeChildrenIndex(holder.getChildCount(), 0)
+    if names = invalid then return
+    x = 0
+    n = 0
+    for each nm in names
+        if n >= max then exit for
+        txt = AnyToStr(nm).Trim()
+        if txt <> "" then
+            lbl = CreateObject("roSGNode", "Label")
+            SetFont(lbl, 14)
+            lbl.text = txt
+            tw = Int(lbl.boundingRect().width)
+            w = tw + 24
+            if x + w > 252 then exit for
+            l = holder.createChild("Poster")
+            l.uri = "pkg:/images/pill-l.png"
+            l.width = 15
+            l.height = 30
+            l.blendColor = m.t.surfaceHi
+            l.translation = [x, 0]
+            r = holder.createChild("Rectangle")
+            r.width = w - 30
+            r.height = 30
+            r.color = m.t.surfaceHi
+            r.translation = [x + 15, 0]
+            e = holder.createChild("Poster")
+            e.uri = "pkg:/images/pill-r.png"
+            e.width = 15
+            e.height = 30
+            e.blendColor = m.t.surfaceHi
+            e.translation = [x + w - 15, 0]
+            lbl.color = m.t.text
+            lbl.height = 30
+            lbl.vertAlign = "center"
+            lbl.translation = [x + 12, 0]
+            holder.appendChild(lbl)
+            x = x + w + 8
+            n = n + 1
+        end if
+    end for
 end sub
 
 sub onGridSelect()

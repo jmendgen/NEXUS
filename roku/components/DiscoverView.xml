@@ -13,18 +13,37 @@
     <Label id="count" translation="[560,70]" width="424" horizAlign="right" color="0xA39883FF"/>
     <Group id="buttons" translation="[40,118]"/>
     <MarkupGrid id="grid" translation="[44,196]" itemComponentName="PosterItem"
-      itemSize="[140,250]" itemSpacing="[24,26]" numColumns="6" numRows="2"
+      itemSize="[140,250]" itemSpacing="[24,26]" numColumns="4" numRows="2"
       drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus"/>
+    <!-- preview card: the focused title's details, like the Home hero (positions below are set in layoutCard) -->
+    <Group id="card" translation="[700,186]" visible="false">
+      <Poster width="292" height="514" uri="pkg:/images/round-card.png" blendColor="0x2A2620FF"/>
+      <Poster id="cardBg" width="292" height="164" loadWidth="438" loadHeight="246" loadDisplayMode="scaleToZoom"/>
+      <Poster id="cardTop" width="292" height="164" uri="pkg:/images/round-card-top.png"/>
+      <Label id="cardTitle" translation="[20,134]" width="252" wrap="true" color="0xE8DFCFFF"/>
+      <Label id="cardMeta" translation="[20,176]" color="0xC8A45CFF"/>
+      <Poster id="cardImdb" translation="[0,176]" width="46" height="22" uri="pkg:/images/imdb.png" visible="false"/>
+      <Label id="cardScore" translation="[0,176]" color="0xC8A45CFF"/>
+      <Group id="cardGenres" translation="[20,210]"/>
+      <Label id="cardDesc" translation="[20,252]" width="252" wrap="true" lineSpacing="2" color="0xD5CBB9FF"/>
+      <Label id="cardDirCap" translation="[20,350]" color="0xA39883FF" text="DIRECTOR"/>
+      <Label id="cardDir" translation="[20,368]" width="252" color="0xE8DFCFFF"/>
+      <Label id="cardCastCap" translation="[20,400]" color="0xA39883FF" text="CAST"/>
+      <Group id="cardCast" translation="[20,420]"/>
+      <Label id="cardHint" translation="[20,474]" width="252" color="0x6F6657FF" text="OK  ·  DETAILS AND PLAY"/>
+    </Group>
     <Label id="empty" translation="[40,300]" width="940" horizAlign="center" color="0xA39883FF" visible="false"/>
     <DirectorView id="dirView" translation="[0,186]" visible="false"/>
     <!-- dropdown (drawn on top) -->
     <Group id="dropdown" visible="false">
-      <Rectangle id="ddBg" width="210" height="340" color="0x2A2620FF"/>
-      <Rectangle id="ddEdge" width="210" height="3" color="0xC8A45CFF"/>
-      <LabelList id="ddList" translation="[0,8]" itemSize="[210,36]" numRows="9"
+      <!-- rounded panel: curved top and bottom pieces around a plain middle that grows with the list -->
+      <Poster width="210" height="14" uri="pkg:/images/round-dd-top.png" blendColor="0x2A2620FF"/>
+      <Rectangle id="ddBg" translation="[0,14]" width="210" height="312" color="0x2A2620FF"/>
+      <Poster id="ddBottom" translation="[0,326]" width="210" height="14" uri="pkg:/images/round-dd-bottom.png" blendColor="0x2A2620FF"/>
+      <LabelList id="ddList" translation="[8,8]" itemSize="[194,36]" numRows="9"
         color="0xE8DFCFFF" focusedColor="0x1E1B17FF" vertFocusAnimationStyle="floatingFocus"
-        focusBitmapUri="pkg:/images/solid.png" focusBitmapBlendColor="0xC8A45CFF"
-        focusFootprintBitmapUri="pkg:/images/solid.png" focusFootprintBlendColor="0x433C33FF"/>
+        focusBitmapUri="pkg:/images/round-dd-focus.png" focusBitmapBlendColor="0xC8A45CFF"
+        focusFootprintBitmapUri="pkg:/images/round-dd-focus.png" focusFootprintBlendColor="0x433C33FF"/>
     </Group>
   </children>
 </component>

@@ -25,7 +25,125 @@ sub init()
     m.btnIndex = 0
     m.area = "buttons"
     m.buttons = []
+    buildPad()
 end sub
+
+' ---------- Premium: buy with the purchase PIN
+sub buildPad()
+    m.pad = m.top.findNode("pad")
+    SetFont(m.top.findNode("padHead"), 14, true)
+    SetFont(m.top.findNode("padTitle"), 20, true)
+    SetFont(m.top.findNode("padError"), 15)
+    SetFont(m.top.findNode("padNote"), 13)
+    SetFont(m.top.findNode("padHint"), 12)
+    holder = m.top.findNode("digits")
+    m.digitBoxes = []
+    for i = 0 to 3
+        bg = holder.createChild("Poster")
+        bg.uri = "pkg:/images/round-set-digit.png"
+        bg.translation = [i * 104, 0]
+        bg.width = 80
+        bg.height = 96
+        lb = holder.createChild("Label")
+        lb.translation = [i * 104, 0]
+        lb.width = 80
+        lb.height = 96
+        lb.horizAlign = "center"
+        lb.vertAlign = "center"
+        SetFont(lb, 44, true)
+        m.digitBoxes.Push({ bg: bg, lb: lb })
+    end for
+end sub
+
+function premiumLocked() as Boolean
+    it = currentItem()
+    return it.premium <> invalid and it.premium.owned <> true
+end function
+
+sub openPad()
+    it = currentItem()
+    m.top.findNode("padHead").text = "BUY  " + UCase(AnyToStr(it.title)) + "  ·  " + AnyToStr(it.premium.price)
+    m.top.findNode("padError").text = ""
+    m.digits = [0, 0, 0, 0]
+    m.digitPos = 0
+    m.buying = false
+    m.top.removeChild(m.pad)            ' on top of the meta badges, which are added after the XML children
+    m.top.appendChild(m.pad)
+    m.pad.visible = true
+    renderPad()
+end sub
+
+sub closePad()
+    m.pad.visible = false
+    renderButtons()
+end sub
+
+sub renderPad()
+    for i = 0 to 3
+        b = m.digitBoxes[i]
+        b.lb.text = m.digits[i].ToStr()
+        if i = m.digitPos then
+            b.bg.blendColor = m.t.ochre
+            b.lb.color = m.t.dark
+        else
+            b.bg.blendColor = m.t.surfaceHi
+            b.lb.color = m.t.text
+        end if
+    end for
+end sub
+
+sub submitPin()
+    if m.buying then return
+    m.buying = true
+    pin = m.digits[0].ToStr() + m.digits[1].ToStr() + m.digits[2].ToStr() + m.digits[3].ToStr()
+    m.top.findNode("padError").text = "Checking…"
+    m.buyTask = ApiPost("/api/premium/buy", { viewer: m.global.viewerId, id: AnyToStr(currentItem().id), pin: pin })
+    m.buyTask.observeField("response", "onBought")
+end sub
+
+sub onBought(ev as Object)
+    r = ev.getData()
+    m.buying = false
+    if r = invalid then return
+    if r.error <> invalid or r.ok <> true then
+        msg = "Couldn't complete the purchase."
+        if r.error <> invalid then msg = AnyToStr(r.error)
+        m.top.findNode("padError").text = msg
+        m.digits = [0, 0, 0, 0]
+        m.digitPos = 0
+        renderPad()
+        return
+    end if
+    it = currentItem()
+    it.premium = r.premium
+    m.full = it                     ' an assocarray field hands out copies, so keep this one
+    m.pad.visible = false
+    m.btnIndex = 0
+    buildButtons()
+    renderButtons()
+    m.top.findNode("hint").text = "Bought. " + AnyToStr(it.title) + " is yours on this TV."
+    requestPlay(invalid, 0)             ' start the film straight away; the details page (with PLAY) is there on return
+end sub
+
+function padKey(key as String) as Boolean
+    if key = "back" then
+        closePad()
+        return true
+    else if key = "up" then
+        m.digits[m.digitPos] = (m.digits[m.digitPos] + 1) MOD 10
+    else if key = "down" then
+        m.digits[m.digitPos] = (m.digits[m.digitPos] + 9) MOD 10
+    else if key = "left" then
+        if m.digitPos > 0 then m.digitPos = m.digitPos - 1
+    else if key = "right" then
+        if m.digitPos < 3 then m.digitPos = m.digitPos + 1
+    else if key = "OK" or key = "play" then
+        submitPin()
+        return true
+    end if
+    renderPad()
+    return true
+end function
 
 sub onItem()
     it = m.top.item
@@ -114,6 +232,8 @@ sub onFull(ev as Object)
     if r = invalid or r.error <> invalid then return
     m.full = r
     render(r)
+    if r.premium <> invalid then buildButtons()
+    renderButtons()
 end sub
 
 sub render(it as Object)
@@ -148,6 +268,7 @@ sub render(it as Object)
         m.top.findNode("hint").text = "OK  PLAY     ·     DOWN  MY LIST / RATE     ·     RIGHT  EPISODES     ·     BACK  RETURN"
     else
         m.top.findNode("hint").text = "OK  PLAY     ·     DOWN  MY LIST / RATE     ·     BACK  RETURN"
+        if it.premium <> invalid and it.premium.owned <> true then m.top.findNode("hint").text = "OK  BUY WITH PIN     ·     DOWN  MY LIST / RATE     ·     BACK  RETURN"
     end if
     buildButtons()
 end sub
@@ -166,7 +287,10 @@ sub buildButtons()
     m.btnHolder.removeChildrenIndex(m.btnHolder.getChildCount(), 0)
     m.buttons = []
     prog = ProgressLoad()[AnyToStr(it.id)]
-    if prog <> invalid and AnyToNum(prog.position) > 10 then
+    if premiumLocked() then
+        m.buttons.Push({ label: "BUY  " + AnyToStr(it.premium.price), action: "buy", icon: "pkg:/images/glyph-lock.png" })
+        prog = invalid
+    else if prog <> invalid and AnyToNum(prog.position) > 10 then
         lbl = "RESUME  " + FmtTime(prog.position)
         if AnyToStr(prog.episodeLabel) <> "" then lbl = "RESUME  " + AnyToStr(prog.episodeLabel).Split(" ·")[0] + "  " + FmtTime(prog.position)
         m.buttons.Push({ label: lbl, action: "resume" })
@@ -299,6 +423,10 @@ end function
 sub doAction()
     it = currentItem()
     b = m.buttons[m.btnIndex]
+    if b.action = "buy" then
+        openPad()
+        return
+    end if
     if b.action = "subs" then
         SetSubsEnabled(not SubsEnabled())
         buildButtons()
@@ -339,6 +467,7 @@ end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
     if not press then return false
+    if m.pad.visible then return padKey(key)
     if key = "back" then
         m.top.close = true
         return true

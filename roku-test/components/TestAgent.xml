@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NEXUS-TestApp only. The test build (build.sh, option test) adds <TestAgent> to MainScene of a copy of the app; the normal
+     NEXUS builds never contain it. It reports to the CDN's Test Environment every second and, when the CDN
+     hands it a test plan, deliberately causes one of the four "quit to Home" faults:
+       1 BrightScript runtime error   2 out of memory   3 blocked screen (watchdog)   4 failed playback nobody handles -->
+<component name="TestAgent" extends="Group">
+  <interface>
+    <field id="ping" type="integer" onChange="onPing"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="TestAgent.brs"/>
+  <children>
+    <Group id="stage"/>
+    <Rectangle translation="[1124,8]" width="148" height="22" color="0xB4553CFF"/>
+    <Label id="chip" translation="[1124,8]" width="148" height="22" horizAlign="center" vertAlign="center" color="0xFFFFFFFF" text="TEST BUILD"/>
+    <Group id="infoBox" visible="false">
+      <Rectangle translation="[20,664]" width="900" height="40" color="0x000000DD"/>
+      <Rectangle translation="[20,664]" width="5" height="40" color="0xB4553CFF"/>
+      <Label id="info" translation="[36,664]" width="876" height="40" vertAlign="center" color="0xFFFFFFFF"/>
+    </Group>
+    <Timer id="go" duration="1.5" repeat="false"/>
+    <Timer id="tick" duration="0.2" repeat="true"/>
+    <Timer id="after" duration="8" repeat="false"/>
+  </children>
+</component>

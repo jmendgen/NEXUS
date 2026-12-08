@@ -565,6 +565,37 @@ Pass `video` instead of `art` to regenerate the demo videos and ads, or `catalog
 
 The colours are defined in `Theme()` in `roku/components/Utils.brs` and as hex values in the component XML: dark beige `#1E1B17`, ochre `#C8A45C`, Bauhaus red `#B4553C` and blue `#46637F`. The fonts are Roku system fonts. To use your own, add a TTF under `roku/fonts/` and set `label.font.uri`.
 
+## Test Environment (why a Roku app quits to Home)
+
+`./build.sh --test` builds **`dist/NEXUS-TestApp.zip`**: a copy of the app (named "NEXUS Test Build": its channel icons carry a red TEST BUILD band, made by `tools/test_badge.swift`, and the launch animation shows TEST BUILD under the tagline) plus a hidden `TestAgent`
+(`roku-test/`). It is built from a copy in `tools/build/testapp`, so `roku/`, `dist/NEXUS.zip` and
+`dist/NEXUS-Roku.zip` are not touched; the normal builds never contain the agent. The working demo builds
+are backed up in `Working Demo Versions/` (git-ignored, with SHA-256 checksums).
+
+The CDN admin's **Test Environment** tab runs deliberate faults in the TestApp, grouped by the four causes,
+and lists separately which tests reproduce on the simulator and which only on a Roku player:
+
+| Cause | Simulator | Roku player |
+|---|---|---|
+| 1 BrightScript runtime error | crash while starting, invalid value, type mismatch, runaway recursion, late callback | the same five |
+| 2 Out of memory | none (no memory limit) | full-size images, node leak, large JSON kept, images during playback |
+| 3 Blocked screen (watchdog) | none (no watchdog: the screen freezes and comes back) | blocked while starting, busy loop, network call on the screen thread, cross-thread write storm |
+| 4 Playback failure nobody handles | stream not found, broken segments | the same two, plus a second video decoder |
+
+How a run works: the TestApp reports to `POST /api/test/beat` every second and receives the armed test in
+the answer. The CDN records the device's debug console (port 8085) and, on a Roku, memory from the
+developer ECP, then decides the result from the beats and `/query/active-app`: **quit to Home**,
+**frozen**, or **kept running**. If the app stops in the BrightScript debugger, the CDN can type `bt`
+and `var`, then `exit`. Logs are in `cdn/data/testlogs/` (git-ignored); each cause card shows how to
+capture logs by hand on the simulator and on the player.
+
+Notes:
+* A Roku holds one sideloaded app, so installing the TestApp replaces NEXUS on the player. Reinstall the
+  demo from `Working Demo Versions/` afterwards.
+* The simulator doesn't start apps over ECP. For a start-up test, arm it and then reopen
+  `NEXUS-TestApp.zip` (File › Open Recent). On a Roku the CDN relaunches the TestApp itself.
+* Close any telnet session on port 8085 before a run, so the CDN can record the console.
+
 ## Troubleshooting
 
 * **"Can't reach the NEXUS CDN"** on Home: check that the server is running, that the IP in `roku/config.json` is your Mac's current IP (rebuild if it changed), and that the macOS firewall allows Python. Press OK to retry.

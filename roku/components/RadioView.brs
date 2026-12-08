@@ -4,7 +4,9 @@ sub init()
     m.t = Theme()
     m.led = "0xFF6A1AFF"
     SetFont(m.top.findNode("head"), 34, true)
-    SetFont(m.top.findNode("sub"), 13, true)
+    for each id in ["sub", "subLive", "subRest"]
+        SetFont(m.top.findNode(id), 13, true)
+    end for
     SetFont(m.top.findNode("hint"), 12, true)
     IconLine("hint", m.top.findNode("hint"), ["@tri-l", "@tri-r", "TUNE", "|", "@tri-u", "@tri-d", "ROW", "|", "OK  ON / OFF"], 12, true, "right")
     SetFont(m.top.findNode("brand"), 13, true)
@@ -229,10 +231,7 @@ sub onStations(ev as Object)
     for each c in m.stations
         if c.status <> invalid and isTrue(c.status.live) then live = live + 1
     end for
-    line = Str(m.stations.Count()).Trim() + " STATIONS"
-    if live > 0 then line = line + "  ·  " + Str(live).Trim() + " LIVE"
-    line = line + "  ·  1980s & 1990s  ·  INTERNET ARCHIVE OLD TIME RADIO"
-    m.top.findNode("sub").text = line
+    setSubtitle(m.stations.Count(), live)
     buildKeys()
     renderDisplay()
     moveNeedle(false)
@@ -385,6 +384,11 @@ sub powerOff()
 end sub
 
 sub tune()
+    tuneAfter("")
+end sub
+
+' after = the episode that just ended on a podcast-feed station, so the CDN hands over the next one
+sub tuneAfter(after as String)
     st = cur()
     if st = invalid or not m.on then return
     m.pieceUrl = ""
@@ -393,7 +397,11 @@ sub tune()
     m.audio.control = "stop"
     renderKeys()
     renderDisplay()
-    m.tuneTask = ApiGet("/api/radio/tune/" + AnyToStr(st.id), "onTune")
+    if after <> "" then
+        m.tuneTask = ApiGet("/api/radio/tune/" + AnyToStr(st.id), "onTune", { after: after })
+    else
+        m.tuneTask = ApiGet("/api/radio/tune/" + AnyToStr(st.id), "onTune")
+    end if
 end sub
 
 sub onTune(ev as Object)
@@ -464,6 +472,8 @@ sub onAudioState()
             m.settle.control = "stop"
             m.settle.duration = 5
             m.settle.control = "start"
+        else if m.now <> invalid and m.now.program <> invalid and isTrue(m.now.program.onDemand) then
+            tuneAfter(AnyToStr(m.now.program.item))     ' podcast station: the next (older) episode
         else
             tune()                                      ' next programme on this station
         end if
@@ -523,3 +533,24 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     end if
     return false
 end function
+
+' "20 STATIONS  ·  11 LIVE  ·  1980s - 2020s  ·  ..." with the live count in the receiver's orange
+sub setSubtitle(total as Integer, live as Integer)
+    sep = "  ·  "
+    a = m.top.findNode("sub")
+    b = m.top.findNode("subLive")
+    c = m.top.findNode("subRest")
+    a.text = Str(total).Trim() + " STATIONS" + sep
+    rest = "1980s - 2020s" + sep + "INTERNET ARCHIVE AND LIVE RADIO FOR THE DISCERNING LISTENER"
+    if live > 0 then
+        b.text = Str(live).Trim() + " LIVE"
+        c.text = sep + rest
+    else
+        b.text = ""
+        c.text = rest
+    end if
+    x = a.boundingRect().width
+    b.translation = [x, 0]
+    if live > 0 then x = x + b.boundingRect().width
+    c.translation = [x, 0]
+end sub

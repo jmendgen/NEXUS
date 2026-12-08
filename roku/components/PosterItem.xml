@@ -17,15 +17,14 @@
     <Poster id="poster" width="140" height="210" loadWidth="210" loadHeight="315" loadDisplayMode="scaleToZoom"/>
     <Rectangle id="badge" translation="[8,8]" width="44" height="20" color="0xB4553CFF" visible="false"/>
     <Label id="badgeText" translation="[8,8]" width="44" height="20" horizAlign="center" vertAlign="center" color="0xE8DFCFFF" text="LIVE" visible="false"/>
-    <!-- focus frame drawn inside the tile so lists and grids never clip it -->
-    <Group id="frame" opacity="0">
-      <Rectangle width="140" height="4" color="0xC8A45CFF"/>
-      <Rectangle translation="[0,206]" width="140" height="4" color="0xC8A45CFF"/>
-      <Rectangle width="4" height="210" color="0xC8A45CFF"/>
-      <Rectangle translation="[136,0]" width="4" height="210" color="0xC8A45CFF"/>
-    </Group>
     <Label id="title" translation="[0,220]" width="140" height="26" color="0xA39883FF"/>
+    <!-- the focused tile shows its whole title, scrolling when it is longer than the tile -->
+    <ScrollingLabel id="titleFull" translation="[0,220]" maxWidth="140" height="26" color="0xE8DFCFFF" visible="false"/>
     <Rectangle id="pbBg" translation="[0,202]" width="140" height="8" color="0x1E1B17FF" visible="false"/>
     <Rectangle id="pb" translation="[0,202]" width="70" height="8" color="0xC8A45CFF" visible="false"/>
+    <!-- rounded corners: background-coloured corners over the square artwork, then the rounded focus frame
+         (drawn inside the tile so lists and grids never clip it) -->
+    <Poster width="140" height="210" uri="pkg:/images/round-poster-mask.png"/>
+    <Poster id="frame" width="140" height="210" uri="pkg:/images/round-poster-frame.png" opacity="0"/>
   </children>
 </component>

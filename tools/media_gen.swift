@@ -289,17 +289,10 @@ func fadeV(_ name: String, _ w: Int, _ h: Int) {      // transparent (top) -> bg
 }
 
 func gradients() {
-    // exact display sizes (no stretching needed, works in every renderer)
-    fadeH("home-fade-left", 460, 330); fadeV("home-fade-bottom", 680, 160)
-    fadeH("det-fade-left", 640, 506); fadeV("det-fade-bottom", 900, 210)
-    // left fade (bg -> transparent) for hero overlay
-    var c = makeContext(640, 8)
-    for x in 0..<640 { let a = 1 - pow(CGFloat(x) / 640, 1.6); fill(c, BG, CGRect(x: x, y: 0, width: 1, height: 8), a) }
-    save(c, "\(rokuImages)/fade-left.png")
-    c = makeContext(8, 240)
-    for y in 0..<240 { let a = pow(CGFloat(y) / 240, 1.4); fill(c, BG, CGRect(x: 0, y: y, width: 8, height: 1), a) }
-    save(c, "\(rokuImages)/fade-bottom.png")
-    c = makeContext(8, 260)
+    // The background fades (home-/det-fade-left/-bottom, fade-left, fade-bottom) come from tools/fades.py,
+    // which writes exact pixels: drawn here they came out a shade lighter than the background (0x28241E,
+    // colour-managed) and left a visible edge on every hero image.
+    let c = makeContext(8, 260)
     for y in 0..<260 { let a = 0.85 - pow(CGFloat(y) / 260, 0.8) * 0.85; fill(c, 0x000000, CGRect(x: 0, y: y, width: 8, height: 1), a) }
     save(c, "\(rokuImages)/fade-top-black.png")
 }

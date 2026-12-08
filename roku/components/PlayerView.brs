@@ -112,6 +112,12 @@ sub init()
     m.cueShown = -1
     m.video.observeField("state", "onState")
     m.video.observeField("position", "onPosition")
+    ' Nexus TV / Retro TV: a tuned programme first shows its opening frame (muted), then jumps to the scheduled point
+    m.openTimer = CreateObject("roSGNode", "Timer")
+    m.openTimer.duration = 1.5
+    m.openTimer.repeat = false
+    m.openTimer.observeField("fire", "endOpening")
+    m.opening = false
     ' network: every downloaded HLS segment (size, download time, level) -> buffer ahead + Wi-Fi telemetry
     m.video.observeField("downloadedSegment", "onSegment")
     m.netTimer = m.top.findNode("netTimer")
@@ -476,13 +482,20 @@ sub playContent(atPos as Dynamic)
     m.skipBox.visible = false
     m.seekTarget = AnyToNum(atPos)
     m.contentStarted = false
+    m.startCheck = false
     c = CreateObject("roSGNode", "ContentNode")
     c.url = m.pb.url
     c.streamFormat = AnyToStr(m.pb.streamFormat)
     c.title = AnyToStr(m.pb.title)
     ' adaptive ladder: let Roku move between 1080p / 720p / 480p / 360p as the Wi-Fi speed changes
     if c.streamFormat = "hls" then c.SwitchingStrategy = "full-adaptation"
-    if m.seekTarget > 1 then c.playStart = Int(m.seekTarget)
+    m.opening = (m.req.mode = "fast" and m.seekTarget > 10 and m.pb.live <> true)
+    if m.opening then
+        m.video.mute = true                       ' the opening frame is a silent preview
+    else if m.seekTarget > 1 then
+        c.playStart = Int(m.seekTarget)
+    end if
+    if m.pb.live = true then c.live = true
     m.video.enableTrickPlay = false        ' NEXUS draws its own scrub bar with thumbnail previews
     m.video.trickPlayBarVisibilityAuto = false
     showMsg("")
@@ -490,6 +503,12 @@ sub playContent(atPos as Dynamic)
 end sub
 
 sub playNode(c as Object)
+    m.openTimer.control = "stop"
+    if m.mode <> "content" then m.opening = false
+    if not m.opening then
+        m.video.mute = false
+        if m.video.bufferingBar <> invalid then m.video.bufferingBar.visible = true
+    end if
     m.playStartMs = m.statsClock.TotalMilliseconds()
     m.stallStart = -1
     m.bufEnd = -1
@@ -524,7 +543,13 @@ sub onState()
             track("impression")
         else if m.mode = "content" and not m.contentStarted then
             m.contentStarted = true
-            if m.seekTarget > 3 and m.video.position < m.seekTarget - 3 then m.video.seek = m.seekTarget
+            ' playStart normally opens the stream at the right point already. The position reported with the first
+            ' "playing" event is often still 0, so seeking here made the player show a frame, spin and start again.
+            ' The first real position report decides instead (see onPosition).
+            m.startCheck = (m.seekTarget > 3 and not m.opening)
+            if m.opening then m.openTimer.control = "start"
+        else if m.mode = "content" and m.opening = false and m.video.bufferingBar <> invalid and m.video.bufferingBar.visible = false then
+            m.video.bufferingBar.visible = true      ' the jump after the opening frame is done: stalls show the spinner again
         end if
     else if s = "finished" then
         if m.mode = "ad" then
@@ -556,6 +581,11 @@ sub onState()
             ' a broken ad must never block the title
             m.podIndex = m.podIndex + 1
             playCurrentAd()
+        else if m.req.mode = "fast" and m.pb <> invalid and AnyToStr(m.pb.fallback) <> "" then
+            ' the CDN's direct Internet Archive link failed: try the archive.org link once
+            m.pb.url = m.pb.fallback
+            m.pb.fallback = ""
+            playContent(fastPosition())
         else if m.req.mode = "fast" then
             hideStatic()
             showMsg("This programme can't be played right now." + Chr(10) + "Press UP / DOWN to change channel, or BACK to return.")
@@ -567,6 +597,10 @@ end sub
 
 sub onPosition()
     p = m.video.position
+    if m.startCheck = true and m.mode = "content" and m.contentStarted and p > 0 then
+        m.startCheck = false
+        if p < m.seekTarget - 10 then m.video.seek = m.seekTarget      ' this stream ignored playStart
+    end if
     if m.mode = "ad" then
         updateAdLabel(p)
         updateSkip(p)
@@ -882,7 +916,12 @@ sub onFastTune(ev as Object)
     m.fastClock = CreateObject("roTimespan")
     if r.fromStart = true then m.fastClock = invalid     ' a trailer picked on Trailer+: from 0:00, after its ad
     m.fastOffset = AnyToNum(r.offset)
-    m.pb = { url: r.program.url, streamFormat: "mp4", duration: r.program.duration,
+    ' Nexus TV > ARD Live: the broadcaster's own live HLS stream, joined at the live edge
+    fmt = AnyToStr(r.program.streamFormat)
+    if fmt = "" then fmt = "mp4"
+    isLive = (r.live = true)
+    if isLive then m.fastClock = invalid
+    m.pb = { url: r.program.url, fallback: AnyToStr(r.program.fallbackUrl), streamFormat: fmt, duration: r.program.duration, live: isLive,
              title: Pad2(Int(AnyToNum(r.channel.number))) + "  " + AnyToStr(r.channel.name) + "  ·  " + AnyToStr(r.program.title) }
     m.midrolls = []
     m.subTracks = []
@@ -1804,3 +1843,14 @@ function VideoLevel() as Object
     end if
     return out
 end function
+
+
+' The opening frame has been on screen for a moment: jump to where the programme is "now". The frame stays up
+' while the stream buffers there, so no spinner is shown for this jump.
+sub endOpening()
+    if not m.opening or m.mode <> "content" then return
+    m.opening = false
+    if m.video.bufferingBar <> invalid then m.video.bufferingBar.visible = false
+    m.video.mute = false
+    m.video.seek = fastPosition()
+end sub

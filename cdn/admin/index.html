@@ -97,6 +97,7 @@
     <button data-tab="ads">Ads</button>
     <button data-tab="rules">Ad Rules</button>
     <button data-tab="live">Live</button>
+    <button data-tab="premium">Premium</button>
     <button data-tab="trailers">Trailer+</button>
     <button data-tab="nexustv">Nexus TV</button>
     <button data-tab="radio">Radio</button>
@@ -104,6 +105,7 @@
     <button data-tab="stats">Stats</button>
     <button data-tab="monitor">Monitor</button>
     <button data-tab="agents">Agents</button>
+    <button data-tab="testenv">Test Environment</button>
   </nav>
 </header>
 <main>
@@ -283,6 +285,22 @@
 </section>
 
 <!-- TRAILER+ (replaced Retro TV in the app) -->
+<section id="tab-premium" class="hidden">
+  <div class="card">
+    <h2>Premium</h2>
+    <p class="muted">Premium titles show in their own row on Home. A viewer buys one on the TV by entering the <b>purchase PIN</b> set here; the purchase is simulated, so no money moves. Each title streams as <b>AES-128 encrypted HLS</b>: the CDN keeps no clear copy, and the decryption key is only handed out over a signed, expiring link to a viewer who bought the title. Five wrong PINs lock purchases on that TV for five minutes.</p>
+    <div class="row" style="align-items:end;max-width:520px">
+      <div><label>Purchase PIN (4 digits)</label><input id="pm_pin" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" placeholder="••••"></div>
+      <div><button class="btn" onclick="savePremiumPin()">Save PIN</button></div>
+    </div>
+    <div id="pm_status" class="muted" style="margin:8px 0 16px"></div>
+    <h2 style="font-size:15px">Titles</h2>
+    <div id="pm_titles" class="list"></div>
+    <h2 style="font-size:15px;margin-top:16px">Purchases</h2>
+    <div id="pm_buys"></div>
+  </div>
+</section>
+
 <section id="tab-trailers" class="hidden">
   <div class="card">
     <h2>Trailer+</h2>
@@ -299,8 +317,8 @@
 
 <section id="tab-nexustv" class="hidden">
   <div class="card">
-    <h2>Nexus TV channels (computers &amp; tech)</h2>
-    <p class="muted">Each channel plays an <b>Internet Archive</b> collection of computer and tech shows in a 24-hour line-up. Many of these shows are licensed <b>Creative Commons NonCommercial</b>, so ads only run around programmes whose licence allows commercial use (public domain, or CC without NC). Everything else stays ad-free. Each channel shows how many programmes in its pool may carry ads.
+    <h2>Nexus TV channels</h2>
+    <p class="muted">Grouped like the guide's tabs: <b>ARD Live</b>, <b>Computers</b>, <b>NASA TV</b>, <b>History</b> (European history), <b>Aviation</b> and <b>Architecture</b>; each section numbers its channels from 01. Each archive channel plays an <b>Internet Archive</b> search in a 24-hour line-up (NASA TV 02–09 play <b>NASA+</b> videos instead, sorted by topic); NASA TV, History, Aviation and Architecture are short films and run without ads. Many of these shows are licensed <b>Creative Commons NonCommercial</b>, so ads only run around programmes whose licence allows commercial use (public domain, or CC without NC). Everything else stays ad-free. Each channel shows how many programmes in its pool may carry ads.
       <br><b>Licence</b>: <i>cc</i> accepts any Creative Commons licence, <i>collection</i> trusts the collection's own terms, and <i>open</i> excludes NonCommercial items, so every programme may carry ads.</p>
     <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="saveGuide('nexustv')">Save channels</button><button class="btn ghost" onclick="refreshGuide('nexustv')">Rebuild all line-ups</button></div>
     <div id="nexustvRows"></div>
@@ -457,6 +475,31 @@
   </div>
   </div>
 </section>
+<!-- TEST ENVIRONMENT (NEXUS-TestApp: ./build.sh --test; see testenv.py) -->
+<section id="tab-testenv" class="hidden">
+  <div class="card" style="margin-bottom:16px;border-left:4px solid var(--red)">
+    <h2>Test Environment · why a Roku app quits to Home</h2>
+    <p class="muted" style="margin-top:0">Runs deliberate faults in <b>NEXUS-TestApp</b> (<code>dist/NEXUS-TestApp.zip</code>, built with <code>./build.sh --test</code>) and records what happens: the app's beats, whether it ended on Home or froze, the debug console and, on a Roku, its memory. The normal NEXUS builds don't contain any of this.</p>
+    <p class="tip">Installing the TestApp on the Roku replaces the NEXUS developer app (a Roku holds one sideloaded app). Afterwards reinstall the demo from <code>Working Demo Versions/</code>. In the simulator, open <code>NEXUS-TestApp.zip</code> with File › Open and reopen <code>NEXUS.zip</code> when you're done.</p>
+    <div class="row" style="align-items:end">
+      <div><label>Simulator address</label><input id="teSim" placeholder="the Mac running the simulator" onchange="teSave()"></div>
+      <div><label>Roku player address</label><input id="teRoku" placeholder="192.168.1.204" onchange="teSave()"></div>
+      <div><label style="text-transform:none;letter-spacing:0;font-size:13px"><input id="teExit" type="checkbox" checked> When the app stops in the debugger, record bt + var, then exit to Home</label></div>
+    </div>
+    <h2 style="margin-top:16px">TestApp devices</h2>
+    <table><thead><tr><th>Device</th><th>Address</th><th>Status</th><th>Phase</th><th>Up</th><th>Last note</th><th></th></tr></thead>
+      <tbody id="teDevs"><tr><td colspan="7" class="muted">No TestApp has reported yet. Open NEXUS-TestApp in the simulator or on the Roku; it reports every second.</td></tr></tbody></table>
+  </div>
+  <div id="teCauses"></div>
+  <div class="card" style="margin-top:16px">
+    <div class="labhead"><h2 style="margin:0">Runs</h2><button class="btn ghost" onclick="teClear()">Clear finished runs</button></div>
+    <table><thead><tr><th>Started</th><th>Test</th><th>Device</th><th>Status</th><th>Result</th><th></th></tr></thead><tbody id="teRuns"></tbody></table>
+    <div id="teLogBox" class="hidden" style="margin-top:14px">
+      <div class="labhead"><h2 style="margin:0" id="teLogTitle">Log</h2><button class="btn ghost" onclick="teLogClose()">Close</button><a class="btn ghost" id="teLogLink" target="_blank">Open as text</a></div>
+      <pre id="teLog" style="background:var(--bg);border:1px solid var(--line);padding:12px;max-height:460px;overflow:auto;white-space:pre-wrap;font:12px/1.45 Menlo,monospace;margin:0"></pre>
+    </div>
+  </div>
+</section>
 </main>
 <div class="toast" id="toast"></div>
 
@@ -475,10 +518,29 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + b.dataset.tab));
-  ({media: loadFiles, stats: renderStats, ads: renderAds, live: () => { renderLive(); loadYt(); loadKick(); }, rules: renderRules, trailers: () => loadGuide('trailers'), nexustv: () => loadGuide('nexustv'), radio: () => { loadGuide('radio'); loadLiveRadio(); }})[b.dataset.tab]?.();
+  ({media: loadFiles, stats: renderStats, ads: renderAds, live: () => { renderLive(); loadYt(); loadKick(); }, rules: renderRules, premium: loadPremium, trailers: () => loadGuide('trailers'), nexustv: () => loadGuide('nexustv'), radio: () => { loadGuide('radio'); loadLiveRadio(); }})[b.dataset.tab]?.();
   if (b.dataset.tab === 'monitor') startMonitor(); else stopMonitor();
   if (b.dataset.tab === 'agents') startAgents(); else stopAgents();
+  if (b.dataset.tab === 'testenv') startTest(); else stopTest();
 });
+
+// ---------- premium
+async function loadPremium() {
+  const p = await api('GET', '/api/admin/premium');
+  $('pm_status').innerHTML = p.pinSet ? 'A purchase PIN is set. Saving a new one replaces it.' : '<b>No purchase PIN yet.</b> Purchases stay off until you set one.';
+  $('pm_titles').innerHTML = p.titles.map(t => `<div class="item"><div><b>${esc(t.title)}</b> <span class="muted">· ${esc(t.price)} · ${t.ready ? 'encrypted and ready' : 'not prepared yet'}</span></div></div>`).join('') || '<div class="muted">No premium titles.</div>';
+  $('pm_buys').innerHTML = p.purchases.map(b => `<div class="muted" style="margin:4px 0"><b>${esc(b.name || b.viewer)}</b>: ${b.titles.map(esc).join(', ')}
+      <button class="btn ghost" style="padding:2px 10px;margin-left:8px" onclick="resetPurchases('${esc(b.viewer)}')">Remove purchases</button></div>`).join('') || '<div class="muted">Nothing bought yet.</div>';
+}
+async function savePremiumPin() {
+  const pin = $('pm_pin').value.trim();
+  if (!/^\d{4}$/.test(pin)) return toast('Enter 4 digits');
+  try { await api('PUT', '/api/admin/premium', {pin}); $('pm_pin').value = ''; toast('Purchase PIN saved'); loadPremium(); } catch (e) { toast(e.message); }
+}
+async function resetPurchases(viewer) {
+  if (!confirm('Remove this viewer\'s purchases? Their premium titles lock again.')) return;
+  await api('PUT', '/api/admin/premium', {resetPurchases: true, viewer}); toast('Purchases removed'); loadPremium();
+}
 
 async function load() { DB = await api('GET', '/api/admin/db'); renderTitles(); if (!cur && DB.titles[0]) pickTitle(DB.titles[0].id); }
 
@@ -965,7 +1027,7 @@ function renderGuide(g) {
   if (g === 'radio') { const off = D.channels.filter(c => c.enabled === false).length;
     $('radioHidden').innerHTML = !off ? '' : RADIO_SHOW_OFF ? `<a href="#" onclick="RADIO_SHOW_OFF=false;renderGuide('radio');return false">Hide the ${off} stations replaced by live radio</a>`
       : `${off} archive stations replaced by live radio are hidden · <a href="#" onclick="RADIO_SHOW_OFF=true;renderGuide('radio');return false">show them</a>`; }
-  $(g + 'Rows').innerHTML = D.channels.map((c, i) => { if (!shown(c)) return ''; const st = D.status[c.id] || {};
+  const cards = D.channels.map((c, i) => { if (!shown(c)) return ''; const st = D.status[c.id] || {};
     const src = g === 'trailers' && c.source === 'kinocheck' ? `
     <div class="row">
       ${c.foryou ? '<div class="muted" style="flex:3;padding-top:22px">Built per viewer from the genres they watch most.</div>' : `
@@ -989,7 +1051,7 @@ function renderGuide(g) {
       ${g === 'nexustv' ? `<div style="max-width:140px"><label>Licence</label><select onchange="${set(i, 'licence')}=this.value">${['cc', 'collection', 'open'].map(v =>
         `<option ${(c.licence || 'open') === v ? 'selected' : ''}>${v}</option>`).join('')}</select></div>` : ''}
     </div>`;
-    const ads = !GUIDES[g].ads ? '' : g === 'retro' ? ' · ads on every programme' : g === 'trailers' && c.source === 'kinocheck' ? ' · opens in YouTube, no ads'
+    const ads = !GUIDES[g].ads ? '' : c.ads === false ? ' · no ad breaks (short films)' : g === 'retro' ? ' · ads on every programme' : g === 'trailers' && c.source === 'kinocheck' ? ' · opens in YouTube, no ads'
       : st.adOk ? ` · <b style="color:var(--text)">${st.adOk}</b> may carry ads` : ' · ad-free (no programme licence allows ads)';
     return `
   <div class="card" style="margin-bottom:12px;background:var(--surface);border-left:6px solid ${col(c)}">
@@ -1008,7 +1070,20 @@ function renderGuide(g) {
     </div>`}
     <div class="bar">${g === 'trailers' ? '' : `<button class="btn ghost" onclick="refreshGuide('${g}', '${c.id}')">Rebuild line-up</button>`}
       <span class="muted">${c.foryou ? 'one line-up per viewer' : st.building ? 'building…' : `${st.programs || 0} ${g === 'trailers' ? 'trailers' : 'programmes'} in pool`}${ads}${st.fetched ? ' · fetched ' + new Date(st.fetched * 1000).toLocaleString() : ''}${st.error ? ' · <span class="warn">' + esc(st.error) + '</span>' : ''}</span></div>
-  </div>`; }).join('');
+  </div>`; });
+  $(g + 'Rows').innerHTML = g === 'nexustv' && D.sections ? nexusSections(D, cards) : cards.join('');
+}
+// Nexus TV: one block per guide tab, in the guide's order; every section numbers its channels from 1
+function nexusSections(D, cards) {
+  const col = c => '#' + String(c.color || '0x46637FFF').slice(2, 8);
+  return D.sections.map(s => {
+    const idx = D.channels.map((c, i) => [c, i]).filter(([c]) => (c.section || 'ia') === s.id).sort((a, b) => (a[0].number || 99) - (b[0].number || 99));
+    const n = idx.length + s.live.length;
+    const live = s.live.length ? `<div class="muted" style="margin:0 0 10px">${s.id === 'ard' ? 'Live channels (personal use, set in db.json → nexustvLive):' : 'Live:'}
+      ${s.live.map(c => `<span style="display:inline-block;margin:4px 8px 0 0;padding:2px 8px;border-left:4px solid ${col(c)};background:var(--surface)">${String(c.number).padStart(2, '0')} ${esc(c.name)}</span>`).join('')}</div>` : '';
+    return `<details open style="margin:0 0 18px"><summary style="cursor:pointer"><h3 style="display:inline;margin:0">${esc(s.title)} · ${n}</h3>
+      <span class="muted" style="margin-left:8px">${esc(s.subtitle)}</span></summary><div style="margin-top:10px">${live}${idx.map(([, i]) => cards[i]).join('')}</div></details>`;
+  }).join('');
 }
 async function saveGuide(g) { await api('PUT', GUIDES[g].api, {channels: GD[g].channels}); toast('Saved — line-ups with changed searches are rebuilding'); setTimeout(() => loadGuide(g), 1500); }
 async function refreshGuide(g, id) {
@@ -1369,6 +1444,97 @@ async function renderStats() {
 async function resetStats() { await api('POST', '/api/admin/stats/reset'); renderStats(); }
 
 load();
+
+// ---------- test environment (NEXUS-TestApp)
+let TE = null, teTimer = null, teLogId = null, teBuilt = false;
+const teTargets = () => ({sim: $('teSim').value.trim(), roku: $('teRoku').value.trim()});
+function teSave() { localStorage.teSim = $('teSim').value.trim(); localStorage.teRoku = $('teRoku').value.trim(); }
+function startTest() {
+  if (!$('teSim').value) $('teSim').value = localStorage.teSim || (/^\d+\.\d+\.\d+\.\d+$/.test(location.hostname) ? location.hostname : '');
+  if (!$('teRoku').value) $('teRoku').value = localStorage.teRoku || '192.168.1.204';
+  teTick(); clearInterval(teTimer); teTimer = setInterval(teTick, 1500);
+}
+function stopTest() { clearInterval(teTimer); teTimer = null; }
+async function teTick() {
+  try { TE = await api('GET', '/api/test/state'); } catch (e) { return; }
+  // fill the addresses from devices that report
+  for (const d of TE.devices) {
+    if (d.sim && !$('teSim').value) $('teSim').value = d.ip;
+    if (d.sim === false && !$('teRoku').value) $('teRoku').value = d.ip;
+  }
+  if (!teBuilt) { teBuildCauses(); teBuilt = true; }
+  teRenderDevs(); teRenderRuns();
+  if (teLogId) teLoadLog(teLogId, true);
+}
+const teParamInputs = s => Object.entries(s.params || {}).map(([k, v]) =>
+  `<label style="display:inline-block;margin:6px 8px 0 0;width:auto">${({seconds: 'seconds', title: 'title id', mb: 'MB per copy', count: 'writes'})[k] || k}
+    <input id="tp-${s.id}-${k}" value="${esc(v)}" style="width:${k === 'title' ? 110 : 80}px;padding:4px 6px"></label>`).join('');
+function teScenarioRow(s, where) {
+  return `<div style="background:var(--surface);padding:10px 12px;margin-bottom:8px;border-left:3px solid ${where === 'sim' ? 'var(--blue)' : 'var(--red)'}">
+    <div style="display:flex;gap:10px;align-items:baseline"><b>${esc(s.name)}</b>${s.stage === 'startup' ? '<span class="pill">relaunches the app</span>' : ''}
+      <button class="btn" style="margin-left:auto;padding:5px 12px;font-size:11px" onclick="teRun('${s.id}','${where}')">Run on ${where === 'sim' ? 'simulator' : 'Roku'}</button></div>
+    <div class="muted" style="font-size:12px;margin-top:4px">${esc(s.does)}</div>
+    <div style="font-size:12px;margin-top:2px"><span class="muted">Expect:</span> ${esc(where === 'sim' && s.simExpect ? s.simExpect : s.expect)}</div>
+    ${teParamInputs(s)}</div>`;
+}
+function teBuildCauses() {
+  $('teCauses').innerHTML = TE.causes.map(c => {
+    const sc = TE.scenarios.filter(s => s.cause === c.id);
+    const sim = sc.filter(s => s.sim), pl = sc.filter(s => s.player);
+    return `<div class="card" style="margin-bottom:16px">
+      <h2>${c.id} · ${esc(c.name)}</h2><p style="margin-top:-6px">${esc(c.summary)}</p>
+      <div class="grid2" style="margin-bottom:8px">
+        <div><h2 style="color:var(--text)">On the simulator <span class="muted" style="letter-spacing:0;text-transform:none">· ${sim.length} test${sim.length === 1 ? '' : 's'}</span></h2>
+          ${sim.length ? sim.map(s => teScenarioRow(s, 'sim')).join('') : `<p class="muted">${esc(c.logs.simulator[0])}</p>`}</div>
+        <div><h2 style="color:var(--text)">On the Roku player <span class="muted" style="letter-spacing:0;text-transform:none">· ${pl.length} tests</span></h2>
+          ${pl.map(s => teScenarioRow(s, 'roku')).join('')}</div>
+      </div>
+      <div class="grid2" style="margin-bottom:0">
+        <div><h2>Capturing logs · simulator</h2><ul style="margin:0;padding-left:18px;font-size:13px">${c.logs.simulator.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+        <div><h2>Capturing logs · Roku player</h2><ul style="margin:0;padding-left:18px;font-size:13px">${c.logs.player.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
+      </div></div>`;
+  }).join('');
+}
+function teRenderDevs() {
+  if (!TE.devices.length) return;
+  $('teDevs').innerHTML = TE.devices.map(d => `<tr><td><b>${d.sim ? 'BrightScript Simulator' : 'Roku ' + esc(d.model || '')}</b></td><td>${esc(d.ip)}</td>
+    <td><span class="dot ${d.online ? 'on' : ''}"></span> ${d.online ? 'running' : 'no beat for ' + d.ago + ' s'}</td>
+    <td>${esc(d.phase)}</td><td>${d.online ? d.uptime + ' s' : ''}</td><td class="muted">${esc(d.note)}</td>
+    <td style="white-space:nowrap"><button class="btn ghost" style="padding:4px 10px;font-size:11px" onclick="teRelaunch('${d.ip}')">Relaunch</button>
+      <button class="btn ghost" style="padding:4px 10px;font-size:11px" onclick="teStop('${d.ip}')">Stop test</button></td></tr>`).join('');
+}
+const teTime = t => t ? new Date(t * 1000).toLocaleTimeString() : '';
+function teRenderRuns() {
+  $('teRuns').innerHTML = TE.runs.length ? TE.runs.map(r => {
+    const res = r.result === 'quit' ? '<span class="pill" style="background:var(--red)">quit to Home</span>'
+      : r.result === 'frozen' ? '<span class="pill" style="background:#8a6a2a">frozen</span>'
+      : r.result === 'survived' ? '<span class="pill" style="background:#4f6f3a">kept running</span>' : '';
+    return `<tr><td>${teTime(r.armedAt)}</td><td>${r.cause} · ${esc(r.name)}</td><td>${esc(r.device)} <span class="muted">${esc(r.target)}</span></td>
+      <td>${esc(r.status)}${r.phase ? ' · ' + esc(r.phase) : ''}</td><td>${res} <span class="muted">${esc(r.outcome || '')}${r.frozen ? ' · screen gone ' + r.frozen + ' s' : ''}</span></td>
+      <td><button class="btn ghost" style="padding:4px 10px;font-size:11px" onclick="teLoadLog('${r.id}')">Log</button></td></tr>`;
+  }).join('') : '<tr><td colspan="6" class="muted">No runs yet.</td></tr>';
+}
+async function teRun(id, where) {
+  const t = teTargets(), target = where === 'sim' ? t.sim : t.roku;
+  if (!target) return toast(where === 'sim' ? 'Enter the simulator address' : 'Enter the Roku address');
+  const s = TE.scenarios.find(x => x.id === id), body = {scenario: id, target, autoExit: $('teExit').checked};
+  for (const k of Object.keys(s.params || {})) body[k] = $(`tp-${id}-${k}`).value;
+  try { const r = await api('POST', '/api/test/run', body); toast('Armed: ' + s.name); teLoadLog(r.run.id); teTick(); }
+  catch (e) { toast(e.message); }
+}
+async function teRelaunch(ip) { const r = await api('POST', '/api/test/relaunch', {target: ip}).catch(e => ({error: e.message})); toast(r.ok ? 'Relaunching the TestApp' : r.error); }
+async function teStop(ip) { await api('POST', '/api/test/stop', {target: ip}); toast('Stopping the test'); teTick(); }
+async function teClear() { await api('POST', '/api/test/clear', {}); teLogClose(); teTick(); }
+async function teLoadLog(id, quiet) {
+  teLogId = id;
+  const r = await fetch('/api/test/log?id=' + encodeURIComponent(id));
+  const text = r.ok ? await r.text() : 'No log yet.';
+  const box = $('teLog'), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 20;
+  $('teLogBox').classList.remove('hidden'); $('teLogTitle').textContent = 'Log · ' + id;
+  $('teLogLink').href = '/api/test/log?id=' + encodeURIComponent(id);
+  if (box.textContent !== text) { box.textContent = text; if (atEnd || !quiet) box.scrollTop = box.scrollHeight; }
+}
+function teLogClose() { teLogId = null; $('teLogBox').classList.add('hidden'); }
 </script>
 </body>
 </html>

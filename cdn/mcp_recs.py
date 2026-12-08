@@ -151,7 +151,7 @@ TOOLS = [
     {"name": "get_retro_guide", "title": "Retro TV / Nexus TV guide",
      "description": "Channels and upcoming programmes for the next N hours, with start times (local time and epoch "
                     "seconds) and each channel's current pick. guide='trailers' is Trailer+ (movie trailers by genre; the "
-                    "app's guide), guide='nexustv' is Nexus TV (computers & tech TV, 1980s-2010s), guide='retro' "
+                    "app's guide), guide='nexustv' is Nexus TV's archive channels (Computers: computer and tech TV from the Internet Archive, NASA TV (NASA+ channels on Artemis, humans in space, the universe, the solar system, Earth, aeronautics, NASA history and NASA people, plus archive films of Apollo, the Shuttle and the ISS), European history (German, French, British, Spanish, Ancient Rome and Greece), aviation films and architecture (Bauhaus-era avant-garde, cities, home design, big structures, landmarks); ARD Live and NASA Live are live TV with no picks), guide='retro' "
                     "(default) is the old Retro TV, no longer shown in the app.",
      "inputSchema": _schema({"hours": {"type": "integer", "minimum": 1, "maximum": 24}, "guide": {"type": "string", "enum": ["retro", "nexustv", "trailers"], "description": "trailers = Trailer+, nexustv = Nexus TV (computers & tech), retro = old Retro TV (default)"}}),
      "annotations": {"readOnlyHint": True}},

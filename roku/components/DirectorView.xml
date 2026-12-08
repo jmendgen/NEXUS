@@ -18,35 +18,43 @@
   <script type="text/brightscript" uri="DirectorView.brs"/>
   <children>
     <!-- header -->
-    <Label id="name" translation="[40,0]" width="600" color="0xE8DFCFFF"/>
-    <Label id="meta" translation="[40,30]" width="600" color="0xA39883FF"/>
+    <Label id="name" translation="[40,0]" width="620" color="0xE8DFCFFF"/>
+    <!-- rounded role chip (DIRECTOR / ACTOR), then the counts -->
+    <Group id="role" translation="[40,30]">
+      <Poster width="11" height="22" uri="pkg:/images/pill-l-22.png" blendColor="0x46637FFF"/>
+      <Rectangle id="roleMid" translation="[11,0]" width="60" height="22" color="0x46637FFF"/>
+      <Poster id="roleEnd" translation="[71,0]" width="11" height="22" uri="pkg:/images/pill-r-22.png" blendColor="0x46637FFF"/>
+      <Label id="roleText" translation="[11,0]" height="22" vertAlign="center" color="0xE8DFCFFF"/>
+    </Group>
+    <Label id="meta" translation="[140,32]" width="520" color="0xA39883FF"/>
     <!-- filmography -->
     <!-- four Home-size titles (140 x 210) per row, two rows -->
     <MarkupGrid id="grid" translation="[44,58]" itemComponentName="FilmItem"
-      itemSize="[140,234]" itemSpacing="[14,8]" numColumns="4" numRows="2"
+      itemSize="[140,234]" itemSpacing="[24,8]" numColumns="4" numRows="2"
       drawFocusFeedback="false" vertFocusAnimationStyle="floatingFocus"/>
     <Label id="state" translation="[40,180]" width="600" horizAlign="center" wrap="true" color="0xA39883FF"/>
-    <!-- detail panel -->
-    <Rectangle translation="[656,0]" width="328" height="522" color="0x2A2620FF"/>
-    <Rectangle id="panelEdge" translation="[656,0]" width="328" height="4" color="0x46637FFF"/>
-    <Group id="detail" translation="[672,18]">
-      <Rectangle width="104" height="156" color="0x353029FF"/>
-      <Poster id="dPoster" width="104" height="156" loadDisplayMode="scaleToZoom"/>
-      <Rectangle id="dBadge" width="72" height="20" color="0xC8A45CFF" visible="false"/>
-      <Label id="dBadgeText" width="72" height="20" horizAlign="center" vertAlign="center" color="0x1E1B17FF" text="IN NEXUS" visible="false"/>
-      <!-- text column next to the cover: title, year / type, synopsis -->
-      <Label id="dTitle" translation="[118,-2]" width="178" wrap="true" maxLines="2" color="0xE8DFCFFF"/>
-      <Label id="dMeta" translation="[118,26]" width="178" maxLines="1" color="0xA39883FF"/>
-      <Label id="dSynopsis" translation="[118,48]" width="178" height="178" wrap="true" maxLines="10" color="0xD5CBB9FF"/>
-      <Label id="watchHead" translation="[0,240]" width="296" color="0xA39883FF" text="WHERE TO WATCH"/>
-      <Group id="services" translation="[0,264]"/>
-      <Label id="svcHint" translation="[0,454]" width="296" color="0x6F6657FF"/>
+    <!-- preview card: the same rounded card as Discover's, in the same place -->
+    <Poster translation="[700,0]" width="292" height="514" uri="pkg:/images/round-card.png" blendColor="0x2A2620FF"/>
+    <!-- Discover-card layout without pictures: title, year · runtime · rating · IMDb, genres, synopsis,
+         director, cast, then Where to watch (positions are set in layoutCard) -->
+    <Group id="detail" translation="[720,20]">
+      <Label id="dTitle" width="252" wrap="true" color="0xE8DFCFFF"/>
+      <Label id="dMeta" color="0xC8A45CFF"/>
+      <Poster id="dImdb" width="46" height="22" uri="pkg:/images/imdb.png" visible="false"/>
+      <Group id="dGenres"/>
+      <Label id="dSynopsis" width="252" wrap="true" lineSpacing="2" color="0xD5CBB9FF"/>
+      <Label id="dDirCap" color="0xA39883FF" text="DIRECTOR"/>
+      <Label id="dDir" width="252" color="0xE8DFCFFF"/>
+      <Label id="dCastCap" color="0xA39883FF" text="CAST"/>
+      <Group id="dCast"/>
+      <Label id="watchHead" width="252" color="0xA39883FF" text="WHERE TO WATCH"/>
+      <Group id="services"/>
+      <Label id="svcHint" translation="[0,456]" width="252" color="0x6F6657FF"/>
     </Group>
     <!-- hand-off screen -->
     <Group id="launch" visible="false">
       <Rectangle translation="[-256,-186]" width="1280" height="720" color="0x1E1B17F2"/>
-      <Rectangle id="lBand" translation="[112,70]" width="800" height="360" color="0xB1060FFF"/>
-      <Rectangle translation="[112,70]" width="800" height="6" color="0xC8A45CFF"/>
+      <Poster id="lBand" translation="[112,70]" width="800" height="360" uri="pkg:/images/round-band.png" blendColor="0xB1060FFF"/>
       <Poster id="lPoster" translation="[148,110]" width="160" height="240" loadDisplayMode="scaleToZoom"/>
       <Label id="lKicker" translation="[340,112]" width="540" color="0xE8DFCFCC" text="HAND-OFF"/>
       <Label id="lTitle" translation="[340,138]" width="540" wrap="true" maxLines="2" color="0xFFFFFFFF"/>

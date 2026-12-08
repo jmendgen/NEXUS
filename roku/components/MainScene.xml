@@ -12,7 +12,7 @@
         <LiveView id="live" visible="false"/>
         <TrailersView id="trailers" visible="false"/>
         <RetroView id="nexustv" visible="false" api="/api/nexustv" section="Nexus TV" accent="0xE04A3FFF"
-          subtitle="COMPUTERS &amp; TECH TV  ·  1980s – 2010s  ·  10 CHANNELS  ·  INTERNET ARCHIVE"/>
+          subtitle="LIVE GERMAN TV FROM ARD  ·  COMPUTERS &amp; TECH TV FROM THE INTERNET ARCHIVE"/>
         <RadioView id="radio" visible="false"/>
         <MusicView id="music" visible="false"/>
         <SettingsView id="settings" visible="false"/>

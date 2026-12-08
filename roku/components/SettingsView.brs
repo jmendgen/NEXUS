@@ -10,6 +10,7 @@ sub init()
     SetFont(m.top.findNode("pinInfo"), 15)
     SetFont(m.top.findNode("status"), 16, true)
     SetFont(m.top.findNode("hint"), 13)
+    SetFont(m.top.findNode("credits"), 12)
     SetFont(m.top.findNode("padTitle"), 22, true)
     SetFont(m.top.findNode("padError"), 15, true)
     SetFont(m.top.findNode("padHint"), 11, true)
@@ -65,7 +66,8 @@ sub buildChips()
     for i = 0 to m.chipLabels.Count() - 1
         g = holder.createChild("Group")
         g.translation = [i * 164, 0]
-        bg = g.createChild("Rectangle")
+        bg = g.createChild("Poster")                 ' rounded chip, tinted
+        bg.uri = "pkg:/images/round-set-chip.png"
         bg.width = 150
         bg.height = 50
         dot = g.createChild("Poster")
@@ -86,7 +88,8 @@ end sub
 
 sub buildPinButton()
     holder = m.top.findNode("pinBtn")
-    m.pinBg = holder.createChild("Rectangle")
+    m.pinBg = holder.createChild("Poster")          ' rounded button, tinted
+    m.pinBg.uri = "pkg:/images/round-set-pin.png"
     m.pinBg.width = 220
     m.pinBg.height = 52
     m.pinLb = holder.createChild("Label")
@@ -100,7 +103,8 @@ end sub
 sub buildDigits()
     m.digitBoxes = []
     for i = 0 to 3
-        bg = m.digitsHolder.createChild("Rectangle")
+        bg = m.digitsHolder.createChild("Poster")    ' rounded digit box, tinted
+        bg.uri = "pkg:/images/round-set-digit.png"
         bg.translation = [i * 104, 0]
         bg.width = 80
         bg.height = 96
@@ -122,10 +126,10 @@ sub render()
         c = m.chips[i]
         isOn = focused and m.zone = "chips" and i = m.chipIndex and not m.pad.visible
         if isOn then
-            c.bg.color = m.t.ochre
+            c.bg.blendColor = m.t.ochre
             c.lb.color = m.t.dark
         else
-            c.bg.color = m.t.surface
+            c.bg.blendColor = m.t.surface
             c.lb.color = m.t.text
         end if
         c.dot.visible = (i = active)
@@ -151,10 +155,10 @@ sub render()
     m.top.findNode("pinInfo").text = m.pinInfo
     pinOn = focused and m.zone = "pin" and not m.pad.visible
     if pinOn then
-        m.pinBg.color = m.t.ochre
+        m.pinBg.blendColor = m.t.ochre
         m.pinLb.color = m.t.dark
     else
-        m.pinBg.color = m.t.surface
+        m.pinBg.blendColor = m.t.surface
         m.pinLb.color = m.t.text
     end if
 end sub
@@ -181,10 +185,10 @@ sub renderPad()
         b = m.digitBoxes[i]
         b.lb.text = m.digits[i].ToStr()
         if i = m.pos then
-            b.bg.color = m.t.ochre
+            b.bg.blendColor = m.t.ochre
             b.lb.color = m.t.dark
         else
-            b.bg.color = m.t.surfaceHi
+            b.bg.blendColor = m.t.surfaceHi
             b.lb.color = m.t.text
         end if
     end for

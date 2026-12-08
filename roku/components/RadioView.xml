@@ -13,10 +13,15 @@
   <children>
     <Rectangle translation="[40,44]" width="36" height="4" color="0xE8611AFF"/>
     <Label id="head" translation="[40,56]" width="500" color="0xE8DFCFFF" text="Radio"/>
-    <Label id="sub" translation="[40,104]" width="640" color="0xA39883FF" text="20 STATIONS  ·  1980s &amp; 1990s  ·  INTERNET ARCHIVE OLD TIME RADIO"/>
-    <Label id="hint" translation="[584,66]" width="400" horizAlign="right" color="0x6F6657FF" text=""/>
+    <!-- subtitle: station count, the live count in orange, then the rest (laid out in setSubtitle) -->
+    <Group translation="[40,104]">
+      <Label id="sub" color="0xA39883FF" text="20 STATIONS"/>
+      <Label id="subLive" color="0xE8611AFF"/>
+      <Label id="subRest" color="0xA39883FF"/>
+    </Group>
+    <Label id="hint" translation="[537,66]" width="400" horizAlign="right" color="0x6F6657FF" text=""/>
 
-    <Group id="radio" translation="[40,146]">
+    <Group id="radio" translation="[40,146]" scale="[0.95,0.95]">
       <Poster uri="pkg:/images/radio-body.png" width="944" height="548"/>
       <Poster translation="[28,28]" uri="pkg:/images/radio-grille.png" width="320" height="332"/>
       <Label id="brand" translation="[28,364]" width="320" horizAlign="left" color="0x8C867BFF" text="NEXUS  RT 90"/>
@@ -56,7 +61,7 @@
       <Group id="keys" translation="[48,388]"/>
     </Group>
 
-    <Label id="status" translation="[40,420]" width="944" horizAlign="center" wrap="true" color="0xA39883FF" visible="false"/>
+    <Label id="status" translation="[40,410]" width="897" horizAlign="center" wrap="true" color="0xA39883FF" visible="false"/>
     <Audio id="audio"/>
     <Animation id="needleAnim" duration="0.35" easeFunction="outCubic" repeat="false">
       <Vector2DFieldInterpolator id="needleInterp" key="[0.0, 1.0]" fieldToInterp="needle.translation"/>

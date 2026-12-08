@@ -39,6 +39,11 @@ function recsSignature(r as Object) as String
     sig = AnyToStr(r.limit)
     for each row in r.rows
         if row.agent = true then sig = sig + "|" + AnyToStr(row.id) + AnyToStr(row.published) + ":" + AnyToStr(row.items.Count())
+        if row.id = "premium" then            ' a purchase turns the price badge into OWNED
+            for each it in row.items
+                if it.premium <> invalid and it.premium.owned = true then sig = sig + ",$" + AnyToStr(it.id)
+            end for
+        end if
         if row.id = "mylist" then
             for each it in row.items
                 sig = sig + "," + AnyToStr(it.id)
@@ -104,9 +109,12 @@ sub onHome(ev as Object)
     m.recsSig = recsSignature(r)
     m.status.visible = false
     buildRows(false)
-    kicker = "FEATURED"
-    if r.heroKicker <> invalid then kicker = r.heroKicker
-    if r.hero <> invalid then showHero(r.hero, kicker)
+    ' the hero shows the title the viewer starts on (the first tile), so the card and the selection match
+    if not heroForPos([0, 0]) then
+        kicker = "FEATURED"
+        if r.heroKicker <> invalid then kicker = r.heroKicker
+        if r.hero <> invalid then showHero(r.hero, kicker)
+    end if
 end sub
 
 sub addRow(root as Object, r as Object)
@@ -115,6 +123,9 @@ sub addRow(root as Object, r as Object)
         row = rowFor(st)
         n = MakeItemNode(row, it)
         if r.agent = true then n.badge = "AI"
+        if it.premium <> invalid then
+            if it.premium.owned = true then n.badge = "OWNED" else n.badge = AnyToStr(it.premium.price)
+        end if
     end for
 end sub
 
@@ -177,8 +188,12 @@ sub buildRows(keepFocus as Boolean)
             if d > 0 then n.progress = AnyToNum(p.position) / d
         end for
     end if
+    ' Premium sits right under Continue Watching
     for each r in m.data.rows
-        if AnyToStr(r.id) <> "new" then addRow(root, r)
+        if AnyToStr(r.id) = "premium" then addRow(root, r)
+    end for
+    for each r in m.data.rows
+        if AnyToStr(r.id) <> "new" and AnyToStr(r.id) <> "premium" then addRow(root, r)
     end for
     m.rows.showRowLabel = m.rowLabels
     m.rows.rowHeights = m.rowHeights
@@ -228,17 +243,23 @@ sub showHero(it as Object, kicker as String)
 end sub
 
 sub onItemFocused()
-    n = focusedNode(m.rows.rowItemFocused)
-    if n <> invalid then
-        row = m.rows.content.getChild(m.rows.rowItemFocused[0])
-        kicker = UCase(row.description)
-        if AnyToStr(n.raw.reason) <> "" then
-            kicker = "PICKED FOR YOU"
-            if row.id = "announcement" then kicker = "JUST ADDED"
-        end if
-        showHero(n.raw, kicker)
-    end if
+    heroForPos(m.rows.rowItemFocused)
 end sub
+
+' shows the title at [row, item] in the hero card; false when there is no such tile
+' (not "pos": Pos() is a BrightScript built-in, and a real Roku refuses to compile pos[0])
+function heroForPos(at as Dynamic) as Boolean
+    n = focusedNode(at)
+    if n = invalid then return false
+    row = m.rows.content.getChild(at[0])
+    kicker = UCase(row.description)
+    if AnyToStr(n.raw.reason) <> "" then
+        kicker = "PICKED FOR YOU"
+        if row.id = "announcement" then kicker = "JUST ADDED"
+    end if
+    showHero(n.raw, kicker)
+    return true
+end function
 
 sub onItemSelected()
     n = focusedNode(m.rows.rowItemSelected)

@@ -195,14 +195,40 @@ protocol VideoSource { func next() -> (CVPixelBuffer, CMTime)? }
 
 let pixelAttrs: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
 
+/// The picture of an AVFoundation file, on a reader of its own. When a frame can't be decoded
+/// (AVFoundation then fails the whole reader, e.g. -12137 in one Internet Archive upload), reading
+/// restarts a second further on, so one damaged spot costs about a second instead of the rest of the film.
 final class AssetVideo: VideoSource {
-    let out: AVAssetReaderTrackOutput
-    init(_ out: AVAssetReaderTrackOutput) { self.out = out }
+    let asset: AVAsset, track: AVAssetTrack
+    var reader: AVAssetReader!, out: AVAssetReaderTrackOutput!
+    var last = -1.0, restarts = 0
+    init(_ asset: AVAsset, _ track: AVAssetTrack) {
+        self.asset = asset; self.track = track
+        guard open(from: nil) else { fail(reader?.error?.localizedDescription ?? "cannot decode video") }
+    }
+    @discardableResult func open(from: Double?) -> Bool {
+        guard let r = try? AVAssetReader(asset: asset) else { return false }
+        if let from { r.timeRange = CMTimeRange(start: CMTime(seconds: from, preferredTimescale: 600), end: asset.duration) }
+        let o = AVAssetReaderTrackOutput(track: track, outputSettings: pixelAttrs)
+        o.alwaysCopiesSampleData = false
+        r.add(o)
+        reader = r; out = o
+        return r.startReading()
+    }
     func next() -> (CVPixelBuffer, CMTime)? {
-        while let sb = out.copyNextSampleBuffer() {
-            if let pb = CMSampleBufferGetImageBuffer(sb) { return (pb, CMSampleBufferGetPresentationTimeStamp(sb)) }
+        while true {
+            while let sb = out.copyNextSampleBuffer() {
+                let pts = CMSampleBufferGetPresentationTimeStamp(sb)
+                if pts.seconds <= last { continue }                 // frames before the restart point
+                if let pb = CMSampleBufferGetImageBuffer(sb) { last = pts.seconds; return (pb, pts) }
+            }
+            guard reader.status == .failed, restarts < 50, last < asset.duration.seconds - 1.5 else { return nil }
+            restarts += 1
+            let resume = max(last, 0) + 1.0
+            FileHandle.standardError.write("hls_ladder: undecodable frame after \(String(format: "%.1f", last)) s (\(reader.error?.localizedDescription ?? "?")), resuming at \(String(format: "%.1f", resume)) s\n".data(using: .utf8)!)
+            last = resume - 0.001
+            if !open(from: resume) { return nil }
         }
-        return nil
     }
 }
 
@@ -337,29 +363,17 @@ if mode == "asset" {
     srcW = Int(abs(size.width)); srcH = Int(abs(size.height))
     fps = Double(vt.nominalFrameRate) > 1 ? Double(vt.nominalFrameRate) : 25
     duration = asset.duration.seconds
-    guard let r = try? AVAssetReader(asset: asset) else { fail("cannot read \(input)") }
-    let vo = AVAssetReaderTrackOutput(track: vt, outputSettings: pixelAttrs)
-    vo.alwaysCopiesSampleData = false
-    r.add(vo)
+    // picture and sound on separate readers: a picture decode error then can't cut the sound short
+    let av = AssetVideo(asset, vt)
+    vsrc = av
     var ownAudio: AVAssetReaderAudioMixOutput?
-    if extAudio == nil, let at = asset.tracks(withMediaType: .audio).first {
+    if extAudio == nil, let at = asset.tracks(withMediaType: .audio).first, let ra = try? AVAssetReader(asset: asset) {
         let ao = AVAssetReaderAudioMixOutput(audioTracks: [at], audioSettings: lpcm)
         ao.alwaysCopiesSampleData = false
-        if r.canAdd(ao) { r.add(ao); ownAudio = ao }
-    }
-    if !r.startReading() {
-        // e.g. Dolby audio macOS can't decode inside MP4: read the picture alone
-        guard let r2 = try? AVAssetReader(asset: asset) else { fail("cannot read \(input)") }
-        let vo2 = AVAssetReaderTrackOutput(track: vt, outputSettings: pixelAttrs)
-        vo2.alwaysCopiesSampleData = false
-        r2.add(vo2)
-        guard r2.startReading() else { fail(r2.error?.localizedDescription ?? "cannot decode video") }
-        readers.append(r2)
-        vsrc = AssetVideo(vo2)
-        ownAudio = nil
-    } else {
-        readers.append(r)
-        vsrc = AssetVideo(vo)
+        if ra.canAdd(ao) {
+            ra.add(ao)
+            if ra.startReading() { readers.append(ra); ownAudio = ao }   // e.g. Dolby audio macOS can't decode: picture only
+        }
     }
     audioOut = ownAudio
     t0 = vt.timeRange.start
