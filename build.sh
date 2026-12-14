@@ -7,6 +7,7 @@
 #                                                     never localhost)
 #   ./build.sh --test [host]   -> dist/NEXUS-TestApp.zip  fault-injection build for the CDN's Test Environment
 #                                                     (a copy of the app plus roku-test/; roku/ is not changed)
+#   ./build.sh --profiles [host] -> dist/Nexus-UserProfiles.zip  user profiles on (Who's watching?, Kids)
 # The zip being replaced is first copied to dist/backup/<name>-<date>.zip.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -17,6 +18,9 @@ if [ "${1:-}" = "--roku" ]; then
   shift
 elif [ "${1:-}" = "--test" ]; then
   TARGET="test"
+  shift
+elif [ "${1:-}" = "--profiles" ]; then
+  TARGET="profiles"
   shift
 fi
 HOST="${1:-}"
@@ -32,6 +36,7 @@ CDN="http://${HOST}:${PORT}"
 OUT="dist/NEXUS.zip"
 [ "$TARGET" = "roku" ] && OUT="dist/NEXUS-Roku.zip"
 [ "$TARGET" = "test" ] && OUT="dist/NEXUS-TestApp.zip"
+[ "$TARGET" = "profiles" ] && OUT="dist/Nexus-UserProfiles.zip"
 
 [ -f roku/sounds/intro.wav ] || python3 tools/make_intro_sound.py
 
@@ -70,13 +75,24 @@ s = s.replace(tag, tag + '\n        <Label id="testTag" translation="[0,40]" wid
                         'font="font:MediumBoldSystemFont" text="T E S T     B U I L D"/>')
 open(p, "w").write(s)
 PY
-  printf '{ "cdn": "%s", "target": "test", "compatAudio": "%s", "testMode": true }\n' "$CDN" "$COMPAT" > "$STAGE/config.json"
+  printf '{ "cdn": "%s", "target": "test", "compatAudio": "%s", "testMode": true, "profiles": true }\n' "$CDN" "$COMPAT" > "$STAGE/config.json"
   rm -f "$OUT"
   (cd "$STAGE" && zip -qr -9 "../../../$OUT" manifest config.json source components images sounds data -x '*.DS_Store')
   echo "Built $OUT  (CDN: $CDN, target: test, from a copy of roku/ + roku-test/)  $(du -h "$OUT" | cut -f1)"
   exit 0
 fi
-printf '{ "cdn": "%s", "target": "%s", "compatAudio": "%s" }\n' "$CDN" "$TARGET" "$COMPAT" > roku/config.json
+if [ "$TARGET" = "profiles" ]; then
+  # user profiles (Who's watching?, Kids profiles): built from a copy so roku/config.json keeps the normal build's
+  STAGE="tools/build/profiles"
+  rm -rf "$STAGE" && mkdir -p "$STAGE"
+  (cd roku && cp -R manifest source components images sounds data "../$STAGE/")
+  printf '{ "cdn": "%s", "target": "any", "compatAudio": "%s", "profiles": true }\n' "$CDN" "$COMPAT" > "$STAGE/config.json"
+  rm -f "$OUT"
+  (cd "$STAGE" && zip -qr -9 "../../../$OUT" manifest config.json source components images sounds data -x '*.DS_Store')
+  echo "Built $OUT  (CDN: $CDN, target: profiles)  $(du -h "$OUT" | cut -f1)"
+  exit 0
+fi
+printf '{ "cdn": "%s", "target": "%s", "compatAudio": "%s", "profiles": true }\n' "$CDN" "$TARGET" "$COMPAT" > roku/config.json
 rm -f "$OUT"
 (cd roku && zip -qr -9 "../$OUT" manifest config.json source components images sounds data -x '*.DS_Store')
 echo "Built $OUT  (CDN: $CDN, target: $TARGET)  $(du -h "$OUT" | cut -f1)"

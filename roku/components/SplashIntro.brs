@@ -36,11 +36,66 @@ sub init()
 
     m.anim.observeField("state", "onAnimState")
     m.sfx = m.top.findNode("sfx")
-    m.sfx.observeField("loadStatus", "onSoundLoad")
     m.fallback = m.top.findNode("fallback")
+    m.top.setFocus(true)
+    startVideo()
+end sub
+
+' ---- the pre-rendered cloud intro, streamed from the CDN (too big for the package)
+sub startVideo()
+    m.mode = "video"
+    m.vid = m.top.findNode("vid")
+    m.vidBg = m.top.findNode("vidBg")
+    for each f in ["retrievingBar", "bufferingBar"]
+        bar = m.vid[f]
+        if bar <> invalid then bar.visible = false
+    end for
+    c = CreateObject("roSGNode", "ContentNode")
+    c.url = m.global.cdn + "/media/intro/nexus-intro.mp4?v=1"
+    c.streamFormat = "mp4"
+    m.vid.content = c
+    m.vid.observeField("state", "onVideoState")
+    m.vidTimeout = m.top.findNode("vidTimeout")
+    m.vidTimeout.observeField("fire", "onVideoTimeout")
+    m.vidTimeout.control = "start"
+    m.vid.control = "play"
+end sub
+
+sub onVideoState()
+    st = m.vid.state
+    if m.mode <> "video" then return
+    if st = "playing" then
+        m.vidTimeout.control = "stop"
+        m.started = true
+    else if st = "finished" then
+        finish()
+    else if st = "error" then
+        print "SplashIntro: intro video failed ("; m.vid.errorMsg; "), playing the built-in intro"
+        startAnimation()
+    end if
+end sub
+
+sub onVideoTimeout()
+    if m.mode = "video" and m.vid.state <> "playing" then
+        print "SplashIntro: intro video didn't start in time, playing the built-in intro"
+        startAnimation()
+    end if
+end sub
+
+' ---- fallback: the built-in scanline animation with the score
+sub startAnimation()
+    m.mode = "anim"
+    if m.vid <> invalid then
+        m.vid.unobserveField("state")
+        m.vid.control = "stop"
+        m.vid.visible = false
+    end if
+    m.vidBg.visible = false
+    m.started = false
+    m.sfx.observeField("loadStatus", "onSoundLoad")
     m.fallback.observeField("fire", "begin")
     m.fallback.control = "start"
-    m.top.setFocus(true)
+    if m.sfx.loadStatus = "ready" then begin()
 end sub
 
 function easeOutExpo(p as Float) as Float
@@ -224,12 +279,17 @@ end sub
 sub finish()
     if m.top.done = true then return
     m.sfx.control = "stop"
+    if m.vid <> invalid then
+        m.vid.unobserveField("state")
+        m.vid.control = "stop"
+    end if
     m.top.done = true
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
     if press and (key = "OK" or key = "back" or key = "play") then
         m.started = true
+        m.mode = "skipped"
         m.anim.control = "stop"
         finish()
     end if

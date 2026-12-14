@@ -16,6 +16,7 @@
         <RadioView id="radio" visible="false"/>
         <MusicView id="music" visible="false"/>
         <SettingsView id="settings" visible="false"/>
+        <GamesView id="games" visible="false"/>
       </Group>
       <SideNav id="nav"/>
     </Group>

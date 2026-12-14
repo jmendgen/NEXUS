@@ -149,10 +149,14 @@ sub init()
     SetFont(m.top.findNode("scrubPos"), 15, true)
     SetFont(m.top.findNode("scrubDur"), 15, true)
     SetFont(m.top.findNode("scrubHint"), 12, true)
+    SetFont(m.top.findNode("scrubEnds"), 15, true)
     m.scrubTimer = m.top.findNode("scrubTimer")
     m.scrubTimer.observeField("fire", "onScrubIdle")
     m.scrubbing = false
     m.scrubClock = CreateObject("roTimespan")
+    m.scrubHoldTimer = m.top.findNode("scrubHoldTimer")
+    m.scrubHoldTimer.observeField("fire", "onScrubHold")
+    m.holdKey = ""
     m.scrubRun = 0
     m.upNext = m.top.findNode("upNext")
     SetFont(m.top.findNode("unKicker"), 13, true)
@@ -178,7 +182,9 @@ sub onRequest()
         if m.fastChannels = invalid then m.fastChannels = [m.req.channelId]
         tuneFast(false)
     else if m.req.mode = "live" then
-        m.tasks.Push(ApiGet("/api/live/" + m.req.liveId, "onLiveInfo"))
+        lq = {}
+        if m.global.profilesOn = true then lq.viewer = AnyToStr(m.global.viewerId)
+        m.tasks.Push(ApiGet("/api/live/" + m.req.liveId, "onLiveInfo", lq))
     else
         q = { viewer: m.global.viewerId }
         if AnyToStr(m.req.episodeId) <> "" then q.episode = m.req.episodeId
@@ -368,6 +374,7 @@ sub onPlayback(ev as Object)
     if r.subtitles <> invalid then m.subTracks = r.subtitles
     if SubsEnabled() and m.subTracks.Count() > 0 then selectSubtitle(preferredTrack())
     m.midrolls = []
+    m.pendingPreroll = invalid
     ads = r.ads
     if ads <> invalid and ads.format <> invalid then m.adFormat = ads.format
     if ads <> invalid and ads.pipSize <> invalid then m.pipSize = AnyToNum(ads.pipSize)
@@ -386,12 +393,38 @@ sub onPlayback(ev as Object)
                 if AnyToNum(b.offset) > m.resumeAt + 1 then m.midrolls.Push({ offset: AnyToNum(b.offset), ads: b.ads, done: false, format: bf })
             end for
         end if
-        if ads.preroll <> invalid and ads.preroll.Count() > 0 then
-            startAdPod(ads.preroll)
-            return
-        end if
+        if ads.preroll <> invalid and ads.preroll.Count() > 0 then m.pendingPreroll = ads.preroll
     end if
-    playContent(m.resumeAt)
+    ' the NEXUS sting (a 3.2 s logo ident, shipped in the package) plays first, then the pre-roll, then the title
+    if StingEnabled() and m.req.noSting <> true then
+        playSting()
+    else
+        afterSting()
+    end if
+end sub
+
+sub playSting()
+    m.mode = "sting"
+    c = CreateObject("roSGNode", "ContentNode")
+    c.url = "pkg:/data/sting.mp4"
+    c.streamFormat = "mp4"
+    m.video.enableTrickPlay = false
+    showMsg("")
+    playNode(c)
+    m.video.enableUI = false                  ' no progress bar, spinner or loading bar over the sting
+    if m.video.bufferingBar <> invalid then m.video.bufferingBar.visible = false
+    if m.video.retrievingBar <> invalid then m.video.retrievingBar.visible = false
+end sub
+
+sub afterSting()
+    if m.video.retrievingBar <> invalid then m.video.retrievingBar.visible = true
+    pod = m.pendingPreroll
+    m.pendingPreroll = invalid
+    if pod <> invalid then
+        startAdPod(pod)
+    else
+        playContent(m.resumeAt)
+    end if
 end sub
 
 sub startAdPod(pod as Object)
@@ -516,6 +549,8 @@ sub playNode(c as Object)
     m.cdnLevelH = 0
     m.netTimer.control = "start"
     m.video.control = "stop"
+    m.video.enableUI = true             ' (switched off while the NEXUS seek / pause bar is up)
+    m.barHold = false
     m.video.content = c
     m.video.setFocus(true)
     m.video.control = "play"
@@ -548,11 +583,18 @@ sub onState()
             ' The first real position report decides instead (see onPosition).
             m.startCheck = (m.seekTarget > 3 and not m.opening)
             if m.opening then m.openTimer.control = "start"
+            if not m.opening then
+                at = m.video.position
+                if m.seekTarget > 3 and at < m.seekTarget - 10 then at = m.seekTarget   ' resume: the first report is often still ~0
+                showInfoBar(at, 5.0)                                    ' title start / resume: 5 s
+            end if
         else if m.mode = "content" and m.opening = false and m.video.bufferingBar <> invalid and m.video.bufferingBar.visible = false then
             m.video.bufferingBar.visible = true      ' the jump after the opening frame is done: stalls show the spinner again
         end if
     else if s = "finished" then
-        if m.mode = "ad" then
+        if m.mode = "sting" then
+            afterSting()
+        else if m.mode = "ad" then
             track("complete")
             m.podIndex = m.podIndex + 1
             playCurrentAd()
@@ -563,6 +605,7 @@ sub onState()
             hideScrub()
             reportWatch(m.video.duration, true)
             ProgressRemove(AnyToStr(m.req.id))
+            EpProgSet(AnyToStr(m.req.id), AnyToStr(m.req.episodeId), invalid)
             m.mode = "done"
             if m.upNextInfo <> invalid and not m.upNextCancelled then
                 if m.upNext.visible then
@@ -577,7 +620,9 @@ sub onState()
             showMsg("The live stream ended." + Chr(10) + "Press BACK to return.")
         end if
     else if s = "error" then
-        if m.mode = "ad" then
+        if m.mode = "sting" then
+            afterSting()                             ' the sting must never block the title
+        else if m.mode = "ad" then
             ' a broken ad must never block the title
             m.podIndex = m.podIndex + 1
             playCurrentAd()
@@ -644,6 +689,7 @@ sub saveProgress(p as Dynamic)
     if d > 0 and p > d * 0.95 then
         reportWatch(p, true)
         ProgressRemove(AnyToStr(m.req.id))
+        EpProgSet(AnyToStr(m.req.id), AnyToStr(m.req.episodeId), invalid)
         return
     end if
     if Abs(p - m.lastReported) >= 30 then reportWatch(p, false)
@@ -651,6 +697,7 @@ sub saveProgress(p as Dynamic)
         item: m.req.item, episodeId: AnyToStr(m.req.episodeId), episodeLabel: AnyToStr(m.req.episodeLabel),
         position: p, duration: d, updated: NowSecs()
     })
+    EpProgSet(AnyToStr(m.req.id), AnyToStr(m.req.episodeId), { position: p, duration: d })
 end sub
 
 ' Watch history for the recommendation agent (CDN /api/watch -> MCP get_viewer_profile)
@@ -686,7 +733,11 @@ sub showMsg(text as String)
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
-    if not press then return false
+    KeyPing()
+    if not press then
+        if key = m.holdKey then stopScrubHold()     ' released a held seek key
+        return false
+    end if
     if m.upNext.visible then
         if key = "OK" or key = "play" then
             playNext()
@@ -704,6 +755,10 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
     end if
     if key = "OK" and m.pipActive and not m.scrubbing and m.pipSkipAfter > 0 and pipElapsed() >= m.pipSkipAfter then
         skipPip()
+        return true
+    end if
+    if m.mode = "sting" and (key = "OK" or key = "play") then
+        afterSting()                                 ' OK / PLAY skip the sting
         return true
     end if
     if handleScrubKey(key) then return true
@@ -761,6 +816,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         skipAd()
         return true
     end if
+    if m.mode = "sting" then return true
     if m.mode = "ad" then return true          ' no seeking during ads (skippable ads: OK after the countdown)
     return false
 end function
@@ -893,6 +949,7 @@ sub tuneFast(isBreak as Boolean)
     api = AnyToStr(m.req.api)
     if api = "" then api = "/api/fast"
     q = { break: brk }
+    if m.global.profilesOn = true then q.viewer = AnyToStr(m.global.viewerId)     ' Kids profiles: CDN checks the channel
     ' Trailer+ rows: the chosen classic plays first (from the start), then the channel carries on live
     if AnyToStr(m.req.startItem) <> "" then
         q.item = AnyToStr(m.req.startItem)
@@ -1534,6 +1591,12 @@ function handleScrubKey(key as String) as Boolean
         if big then st = st * 3
         m.scrubPos = m.scrubPos + dirn * st
         drawScrub()
+        ' holding the key keeps seeking until it is released (Roku sends one press and one release, no repeats)
+        m.holdKey = key
+        m.holdDir = dirn
+        m.holdBig = big
+        m.holdTicks = 0
+        m.scrubHoldTimer.control = "start"
         return true
     end if
     if m.scrubbing and (key = "OK" or key = "play") then
@@ -1541,16 +1604,25 @@ function handleScrubKey(key as String) as Boolean
         hideScrub()
         m.video.seek = target
         m.video.control = "resume"
+        showInfoBar(target)
+        return true
+    end if
+    ' m.barHold = paused by the viewer (PLAY/PAUSE). Our own flag: the player's "state" can lag behind after
+    ' pause -> seek -> resume, which made PLAY/PAUSE resume a video that was already playing.
+    if key = "OK" and m.barHold <> true then
+        showInfoBar(m.video.position)          ' OK while playing: the bar for 3 s
         return true
     end if
     if key = "play" or key = "OK" then
-        if m.video.state = "paused" then
-            m.scrub.visible = false
+        if m.barHold = true then
             m.video.control = "resume"
+            showInfoBar(m.video.position)
         else
             m.video.control = "pause"
             m.scrubPos = m.video.position
             drawScrub()                 ' paused: show where we are (no auto-hide)
+            m.barHold = true
+            m.top.findNode("scrubHint").text = "PAUSED   ·   OK  PLAY   ·   LEFT / RIGHT  SEEK"   ' state is not "paused" yet
             m.scrubTimer.control = "stop"
         end if
         return true
@@ -1573,6 +1645,12 @@ sub drawScrub()
     m.top.findNode("scrubPos").text = FmtTime(m.scrubPos)
     m.top.findNode("scrubDur").text = FmtTime(d)
     m.top.findNode("scrubTitle").text = AnyToStr(m.pb.title)
+    ends = ""
+    if d > 0 and d - m.scrubPos > 0 then
+        ends = "ENDS " + EndsAt(d - m.scrubPos)
+        if m.scrubbing then ends = "PLAY FROM HERE   ·   " + ends
+    end if
+    m.top.findNode("scrubEnds").text = ends
     tr = m.pb.trick
     hasThumb = m.scrubbing and tr <> invalid and AnyToNum(tr.interval) > 0
     m.scrubThumbBox.visible = hasThumb
@@ -1589,9 +1667,12 @@ sub drawScrub()
     if m.scrubbing then
         m.top.findNode("scrubHint").text = "LEFT / RIGHT  SEEK   ·   OK  PLAY FROM HERE   ·   BACK  CANCEL"
         m.scrubTimer.control = "stop"
-    else
+    else if m.barHold = true then
         m.top.findNode("scrubHint").text = "PAUSED   ·   OK  PLAY   ·   LEFT / RIGHT  SEEK"
+    else
+        m.top.findNode("scrubHint").text = "PLAY / PAUSE  PAUSE   ·   LEFT / RIGHT  SEEK"
     end if
+    m.video.enableUI = false            ' no built-in pause screen / trickplay bar under the NEXUS one
     m.scrub.visible = true
 end sub
 
@@ -1601,14 +1682,59 @@ function scrubDuration() as Float
     return d
 end function
 
-sub hideScrub()
-    m.scrubbing = false
+' the bar (position, time left, ends at) for 3 s while the video plays: OK, start / resume, unpause
+sub showInfoBar(at as Dynamic, secs = 3.0 as Float)
+    if not canScrub() then return
+    m.scrubTimer.duration = secs
+    m.barHold = false
+    m.scrubPos = AnyToNum(at)
+    drawScrub()
+    m.top.findNode("scrubHint").text = "PLAY / PAUSE  PAUSE   ·   LEFT / RIGHT  SEEK"   ' playing (state may still say paused)
+    m.scrubTimer.control = "stop"
+    m.scrubTimer.control = "start"
+end sub
+
+' hide the NEXUS bar and give the built-in UI (buffering spinner) back to the Video node
+sub hideScrubBar()
     m.scrub.visible = false
+    m.video.enableUI = true
+end sub
+
+sub stopScrubHold()
+    m.holdKey = ""
+    m.scrubHoldTimer.control = "stop"
+end sub
+
+' fires every 0.15 s while a seek key is held: waits 0.45 s, then speeds up (10s, 30s, 60s, 120s steps)
+sub onScrubHold()
+    if m.holdKey = "" or not m.scrubbing then
+        stopScrubHold()
+        return
+    end if
+    m.holdTicks = m.holdTicks + 1
+    if m.holdTicks < 3 then return
+    st = 10
+    if m.holdTicks > 12 then st = 30
+    if m.holdTicks > 24 then st = 60
+    if m.holdTicks > 40 then st = 120
+    if m.holdBig then st = st * 3
+    before = m.scrubPos
+    m.scrubPos = m.scrubPos + m.holdDir * st
+    drawScrub()
+    if m.scrubPos = before then stopScrubHold()      ' reached the start or the end
+end sub
+
+sub hideScrub()
+    stopScrubHold()
+    m.scrubbing = false
+    m.barHold = false                   ' every way out of seeking plays on (OK / PLAY from here, BACK)
+    hideScrubBar()
     m.scrubTimer.control = "stop"
 end sub
 
 sub onScrubIdle()
-    if not m.scrubbing and m.video.state <> "paused" then m.scrub.visible = false
+    ' timed bar (OK, finished seek, unpause, start): always hides, even if the player still reports "paused"
+    if not m.scrubbing and m.barHold <> true then hideScrubBar()
 end sub
 
 ' ================================================================ up next (autoplay next episode)
@@ -1681,6 +1807,7 @@ sub playNext()
     if m.mode = "content" then
         reportWatch(scrubDuration(), true)      ' skipped the credits: this episode counts as finished
         ProgressRemove(AnyToStr(m.req.id))
+        EpProgSet(AnyToStr(m.req.id), AnyToStr(m.req.episodeId), invalid)
     end if
     stopPip()
     hideSub()
@@ -1695,6 +1822,7 @@ sub playNext()
     r.AddReplace("episodeId", AnyToStr(n.episodeId))
     r.AddReplace("episodeLabel", "S" + AnyToStr(n.season) + "E" + AnyToStr(n.episode))
     r.AddReplace("position", 0)
+    r.AddReplace("noSting", true)               ' the sting plays when a title is started, not between episodes
     m.top.request = r
 end sub
 

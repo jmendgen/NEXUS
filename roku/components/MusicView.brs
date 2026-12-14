@@ -151,6 +151,7 @@ sub onTick()
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    KeyPing()
     if not press then return false
     if key = "up" then
         if m.index > 0 then m.index = m.index - 1

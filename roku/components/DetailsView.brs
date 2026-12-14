@@ -7,7 +7,18 @@ sub init()
     SetFont(m.top.findNode("genres"), 16)
     SetFont(m.top.findNode("desc"), 18)
     SetFont(m.top.findNode("credits"), 15)
+    SetFont(m.top.findNode("res"), 18, true)
     SetFont(m.top.findNode("hint"), 13)
+    m.endsAt = m.top.findNode("endsAt")
+    if KidsBackdrop(m.top, "det", m.top.findNode("backdrop"), 0.6) then
+        m.top.findNode("roomBg").color = "0x172330FF"          ' the Kids room behind the backdrop
+        m.top.findNode("roomLow").color = "0x172330FF"
+    end if
+    SetFont(m.endsAt, 15, true)
+    m.endsTimer = m.top.findNode("endsTimer")
+    m.endsTimer.observeField("fire", "updateEndsAt")
+    m.endsTimer.control = "start"
+    m.endsProg = invalid
     SetFont(m.top.findNode("epHead"), 13, true)
     m.eps = m.top.findNode("eps")
     m.eps.font = "font:MediumSystemFont"
@@ -15,6 +26,8 @@ sub init()
     m.eps.focusedFont = "font:MediumBoldSystemFont"
     m.eps.focusedFont.size = 16
     m.eps.observeField("itemSelected", "onEpisodeSelected")
+    m.eps.observeField("itemFocused", "onEpisodeFocused")
+    m.selEp = 0
     m.btnHolder = m.top.findNode("buttons")
     m.btnHolder2 = m.top.findNode("buttons2")
     m.extra = []
@@ -239,7 +252,12 @@ end sub
 sub render(it as Object)
     m.top.findNode("kind").text = UCase(AnyToStr(it.type))
     m.title.text = AnyToStr(it.title)
-    SetMeta(m.top.findNode("meta"), it)
+    ' the resolution is shown on its own line under the synopsis, not in the meta line
+    noRes = {}
+    for each k in it
+        if LCase(k) <> "resolution" then noRes[k] = it[k]
+    end for
+    SetMeta(m.top.findNode("meta"), noRes)
     m.top.findNode("genres").text = UCase(JoinArr(it.genres, "  ·  "))
     m.top.findNode("desc").text = AnyToStr(it.description)
     m.top.findNode("poster").uri = AnyToStr(it.poster)
@@ -252,6 +270,7 @@ sub render(it as Object)
         credits = credits + "Cast   " + JoinArr(it.cast, ", ")
     end if
     m.top.findNode("credits").text = credits
+    layoutRes(AnyToStr(it.resolution))
 
     m.episodes = []
     if it.episodes <> invalid then m.episodes = it.episodes
@@ -265,6 +284,8 @@ sub render(it as Object)
             if e.hasSubtitles = true then n.title = n.title + "   CC"
         end for
         m.eps.content = c
+        m.selEp = lastEpisodeIndex()
+        m.eps.jumpToItem = m.selEp
         m.top.findNode("hint").text = "OK  PLAY     ·     DOWN  MY LIST / RATE     ·     RIGHT  EPISODES     ·     BACK  RETURN"
     else
         m.top.findNode("hint").text = "OK  PLAY     ·     DOWN  MY LIST / RATE     ·     BACK  RETURN"
@@ -273,12 +294,76 @@ sub render(it as Object)
     buildButtons()
 end sub
 
+' "ENDS AT 22:42" (PLAY) or "62 MIN LEFT  ·  ENDS 21:34" (RESUME), under the button rows (refreshed every 30 s)
+sub updateEndsAt()
+    if m.endsAt = invalid then return
+    it = currentItem()
+    m.endsAt.text = ""
+    if it = invalid or premiumLocked() then return
+    secsLeft = 0
+    prog = m.endsProg
+    if prog <> invalid and AnyToNum(prog.position) > 10 then
+        total = AnyToNum(prog.duration)
+        if total <= 0 then
+            epId = AnyToStr(prog.episodeId)
+            ep = selectedEpisode()
+            if ep <> invalid then epId = AnyToStr(ep.id)
+            total = runtimeSecs(it, epId)
+        end if
+        secsLeft = total - AnyToNum(prog.position)
+        if secsLeft <= 0 then return
+        m.endsAt.text = Int((secsLeft + 59) / 60).ToStr() + " MIN LEFT   ·   ENDS " + EndsAt(secsLeft)
+    else
+        epId = ""
+        ep = selectedEpisode()
+        if ep <> invalid then epId = AnyToStr(ep.id)
+        secsLeft = runtimeSecs(it, epId)
+        if secsLeft <= 0 then return
+        m.endsAt.text = "ENDS AT " + EndsAt(secsLeft)
+    end if
+
+end sub
+
+' runtime in seconds: the episode's (episodeId, else the first episode) for series, the title's for films
+function runtimeSecs(it as Object, episodeId as String) as Integer
+    mins = AnyToNum(it.runtime)
+    if m.episodes.Count() > 0 then
+        e = m.episodes[0]
+        if episodeId <> "" then
+            f = findEpisode(episodeId)
+            if f <> invalid then e = f
+        end if
+        if AnyToNum(e.runtime) > 0 then mins = AnyToNum(e.runtime)
+    end if
+    return Int(mins * 60)
+end function
+
+' resolution line right under the synopsis; the credits move down if a long synopsis needs the room
+sub layoutRes(res as String)
+    resLbl = m.top.findNode("res")
+    cred = m.top.findNode("credits")
+    resLbl.text = "Streaming in " + res
+    resLbl.visible = (res <> "")
+    dh = Int(m.top.findNode("desc").boundingRect().height)
+    y = 240 + dh + 12
+    credY = 388
+    if res <> "" then
+        resLbl.translation = [320, y]
+        if y + 34 > credY then credY = y + 34
+    end if
+    cred.translation = [320, credY]
+end sub
+
 function currentItem() as Object
     if m.full <> invalid then return m.full
     return m.top.item
 end function
 
 sub refreshProgress(params as Dynamic)
+    if m.episodes.Count() > 0 then                 ' back from the player: follow the episode last watched
+        m.selEp = lastEpisodeIndex()
+        m.eps.jumpToItem = m.selEp
+    end if
     buildButtons()
 end sub
 
@@ -287,16 +372,20 @@ sub buildButtons()
     m.btnHolder.removeChildrenIndex(m.btnHolder.getChildCount(), 0)
     m.buttons = []
     prog = ProgressLoad()[AnyToStr(it.id)]
+    ep = selectedEpisode()
+    if ep <> invalid then prog = episodeProgress(ep)       ' series: the episode in focus in the list
     if premiumLocked() then
         m.buttons.Push({ label: "BUY  " + AnyToStr(it.premium.price), action: "buy", icon: "pkg:/images/glyph-lock.png" })
         prog = invalid
     else if prog <> invalid and AnyToNum(prog.position) > 10 then
         lbl = "RESUME  " + FmtTime(prog.position)
-        if AnyToStr(prog.episodeLabel) <> "" then lbl = "RESUME  " + AnyToStr(prog.episodeLabel).Split(" ·")[0] + "  " + FmtTime(prog.position)
+        if ep <> invalid then lbl = "RESUME  " + episodeLabel(ep) + "  " + FmtTime(prog.position)
         m.buttons.Push({ label: lbl, action: "resume" })
         m.buttons.Push({ label: "FROM START", action: "restart" })
     else
-        m.buttons.Push({ label: "PLAY", action: "play" })
+        lbl = "PLAY"
+        if ep <> invalid then lbl = "PLAY  " + episodeLabel(ep)
+        m.buttons.Push({ label: lbl, action: "play" })
     end if
     series = (m.episodes.Count() > 0)
     subsWord = "CC"
@@ -311,6 +400,8 @@ sub buildButtons()
     if series then maxW = 580                       ' episode panel starts at x=920
     drawButtons(m.btnHolder, m.buttons, 54, 17, maxW)
     if m.btnIndex >= m.buttons.Count() then m.btnIndex = 0
+    m.endsProg = prog
+    updateEndsAt()
     buildExtra()
 end sub
 
@@ -355,6 +446,14 @@ sub drawButtons(holder as Object, list as Object, h as Integer, fontSize as Inte
 end sub
 
 sub renderButtons()
+    ' the episode list only looks focused while it has focus; otherwise the chosen episode keeps a quiet marker
+    if m.area = "eps" then
+        m.eps.focusBitmapBlendColor = "0xC8A45CFF"
+        m.eps.focusedColor = "0x1E1B17FF"
+    else
+        m.eps.focusBitmapBlendColor = "0x433C33FF"
+        m.eps.focusedColor = "0xE8DFCFFF"
+    end if
     for i = 0 to m.buttons.Count() - 1
         paintButton(m.buttons[i], (i = m.btnIndex) and m.area = "buttons", false)
     end for
@@ -385,6 +484,7 @@ sub focusIn(params as Dynamic)
         m.eps.setFocus(true)
     else
         if m.area <> "extra" then m.area = "buttons"
+        m.eps.setFocus(false)
         m.top.setFocus(true)
     end if
     renderButtons()
@@ -433,8 +533,17 @@ sub doAction()
         return
     end if
     prog = ProgressLoad()[AnyToStr(it.id)]
-    ep = invalid
-    if m.episodes.Count() > 0 then ep = m.episodes[0]
+    ep = selectedEpisode()
+    if ep <> invalid then
+        ' series: the buttons always act on the episode in focus in the list
+        ep_p = episodeProgress(ep)
+        if b.action = "resume" and ep_p <> invalid then
+            requestPlay(ep, AnyToNum(ep_p.position))
+        else
+            requestPlay(ep, 0)
+        end if
+        return
+    end if
     if b.action = "resume" and prog <> invalid then
         if prog.episodeId <> invalid and prog.episodeId <> "" then
             e2 = findEpisode(prog.episodeId)
@@ -453,6 +562,7 @@ sub doAction()
 end sub
 
 sub onEpisodeSelected()
+    if m.area <> "eps" then return                 ' OK meant for a button (e.g. CC) must not start an episode
     playEpisode(m.eps.itemSelected)
 end sub
 
@@ -460,12 +570,50 @@ sub playEpisode(idx as Dynamic)
     if idx = invalid or idx < 0 or idx >= m.episodes.Count() then return
     e = m.episodes[idx]
     atPos = 0
-    prog = ProgressLoad()[AnyToStr(currentItem().id)]
-    if prog <> invalid and AnyToStr(prog.episodeId) = AnyToStr(e.id) then atPos = AnyToNum(prog.position)
+    ep_p = episodeProgress(e)
+    if ep_p <> invalid then atPos = AnyToNum(ep_p.position)
     requestPlay(e, atPos)
 end sub
 
+' moving through the episode list updates PLAY / RESUME (season, episode, resume time) and the "ends" line
+sub onEpisodeFocused()
+    idx = m.eps.itemFocused
+    if idx = invalid or idx < 0 or idx >= m.episodes.Count() or idx = m.selEp then return
+    m.selEp = idx
+    buildButtons()
+end sub
+
+function selectedEpisode() as Dynamic
+    if m.episodes.Count() = 0 then return invalid
+    if m.selEp < 0 or m.selEp >= m.episodes.Count() then m.selEp = 0
+    return m.episodes[m.selEp]
+end function
+
+' where this episode was left off ({position, duration}), or invalid if never started / watched to the end
+function episodeProgress(e as Object) as Dynamic
+    id = AnyToStr(currentItem().id)
+    p = EpProgLoad(id)[AnyToStr(e.id)]
+    if p = invalid then
+        last = ProgressLoad()[id]                  ' older saves only kept the last episode
+        if last <> invalid and AnyToStr(last.episodeId) = AnyToStr(e.id) then p = last
+    end if
+    if p = invalid or AnyToNum(p.position) <= 10 then return invalid
+    return p
+end function
+
+' the episode last watched (continue watching), else the first one
+function lastEpisodeIndex() as Integer
+    last = ProgressLoad()[AnyToStr(currentItem().id)]
+    if last <> invalid and AnyToStr(last.episodeId) <> "" then
+        for i = 0 to m.episodes.Count() - 1
+            if AnyToStr(m.episodes[i].id) = AnyToStr(last.episodeId) then return i
+        end for
+    end if
+    return 0
+end function
+
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    KeyPing()
     if not press then return false
     if m.pad.visible then return padKey(key)
     if key = "back" then
@@ -477,6 +625,8 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
             playEpisode(m.eps.itemFocused)
         else if key = "left" then
             m.area = "buttons"
+            m.btnIndex = 0                         ' land on PLAY / RESUME for the episode just picked
+            m.eps.setFocus(false)                  ' the list must give up focus, or it still takes OK / UP / DOWN
             m.top.setFocus(true)
             renderButtons()
         end if

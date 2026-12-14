@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Roku system screensaver (source/screensaver.brs): the same Racing Years slideshow, full screen. -->
+<component name="ScreensaverScene" extends="Scene">
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript"><![CDATA[
+sub init()
+    m.top.backgroundColor = "0x000000FF"
+    m.top.backgroundURI = ""
+    s = m.top.findNode("saver")
+    s.photoSet = ScreensaverSet()
+    s.callFunc("start", {})
+end sub
+  ]]></script>
+  <children>
+    <ScreensaverView id="saver" closeOnKey="false"/>
+  </children>
+</component>

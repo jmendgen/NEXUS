@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A 4-digit PIN pad over the whole screen (place it so its origin is the screen's top-left corner).
+     UP/DOWN change the digit, LEFT/RIGHT move, OK enters (-> pin), BACK cancels (-> cancelled). -->
+<component name="PinPad" extends="Group">
+  <interface>
+    <field id="title" type="string" onChange="onTitle"/>
+    <field id="error" type="string" onChange="onError"/>
+    <field id="pin" type="string" alwaysNotify="true"/>
+    <field id="cancelled" type="boolean" alwaysNotify="true"/>
+    <function name="open"/>
+    <function name="close"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="PinPad.brs"/>
+  <children>
+    <Rectangle width="1280" height="720" color="0x1E1B17E6"/>
+    <Poster translation="[360,200]" width="560" height="320" uri="pkg:/images/round-set-pad.png" blendColor="0x2A2620FF"/>
+    <Label id="padTitle" translation="[380,234]" width="520" horizAlign="center" color="0xE8DFCFFF"/>
+    <Group id="digits" translation="[440,296]"/>
+    <Label id="padError" translation="[360,414]" width="560" horizAlign="center" color="0xB4553CFF"/>
+    <Label id="padHint" translation="[360,462]" width="560" horizAlign="center" color="0x6F6657FF" text="UP / DOWN  DIGIT   ·   LEFT / RIGHT  MOVE   ·   OK  ENTER   ·   BACK  CANCEL"/>
+  </children>
+</component>

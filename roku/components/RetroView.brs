@@ -444,6 +444,7 @@ sub renderInfo(now as Dynamic)
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    KeyPing()
     if not press then return false
     if m.onTabs and m.sections.Count() > 0 then
         if key = "left" then

@@ -81,7 +81,9 @@ end sub
 sub fetch()
     api = "/api/directors/filmography"
     if m.top.role = "actor" then api = "/api/actors/filmography"
-    m.task = ApiGet(api, "onFilmography", { name: m.top.director })
+    fq = { name: m.top.director }
+    if m.global.profilesOn = true then fq.viewer = AnyToStr(m.global.viewerId)    ' the profile's rating limit
+    m.task = ApiGet(api, "onFilmography", fq)
 end sub
 
 sub onFilmography(ev as Object)
@@ -101,6 +103,7 @@ sub onFilmography(ev as Object)
     end if
     if r.items.Count() = 0 then
         msg = "No filmography found for " + m.top.director + "."
+        if r.hidden <> invalid and AnyToNum(r.hidden) > 0 then msg = "None of " + m.top.director + "'s films are rated for this profile."
         if r.error <> invalid then msg = AnyToStr(r.error)
         m.state.text = msg
         m.top.count = "0 TITLES"
@@ -244,7 +247,9 @@ function layoutCardAt(it as Object, inNexus as Boolean, synSize as Integer) as B
     ' keep the badge on the card: tighter separators first, then the score alone without the badge
     if badge.visible and mt.boundingRect().width + 8 + 46 > 252 then mt.text = JoinArr(parts, " · ")
     if badge.visible and mt.boundingRect().width + 8 + 46 > 252 then badge.visible = false
-    badge.translation = [mt.boundingRect().width + 8, y - 1]
+    mh = Int(mt.boundingRect().height)
+    if mh <= 0 then mh = 22
+    badge.translation = [mt.boundingRect().width + 8, y + Int((mh - 22) / 2)]   ' centred on the text line
     y = y + 28
     ' genres as chips, with In NEXUS first when the title is in the catalogue
     names = []
@@ -450,6 +455,7 @@ end sub
 ' Take focus onto this node itself (the grid must let go explicitly or it keeps receiving keys)
 sub focusSelf()
     m.grid.setFocus(false)
+    if m.pinPad <> invalid then m.pinPad.setFocus(false)
     m.top.setFocus(true)
 end sub
 
@@ -482,6 +488,52 @@ sub activate(r as Object)
         m.top.selected = { id: it.nexusId, type: AnyToStr(it.nexusType), title: it.title }
         return
     end if
+    ' Kids profile: leaving NEXUS for a channel where titles are bought or rented needs a grown-up's PIN (asked each time)
+    m.kidsPin = ""
+    if m.global.profilesOn = true and AnyToStr(m.global.profileKind) = "kids" then
+        askAdultPin(r)
+        return
+    end if
+    startHandoff(r)
+end sub
+
+sub askAdultPin(r as Object)
+    m.pinFor = r
+    if m.pinPad = invalid then
+        m.pinPad = m.top.createChild("PinPad")
+        m.pinPad.translation = [-256, -186]          ' DirectorView sits at (256,186) on screen
+        m.pinPad.observeField("pin", "onKidsPin")
+        m.pinPad.observeField("cancelled", "onKidsPinCancel")
+    end if
+    m.pinPad.title = "Ask a grown-up: buying or renting needs the PIN"
+    m.pinPad.error = ""
+    m.pinPad.callFunc("open", {})
+end sub
+
+sub onKidsPin()
+    m.kidsPin = m.pinPad.pin
+    m.pinTask = ApiPost("/api/viewer/pin", { viewer: AnyToStr(m.global.viewerId), pin: m.kidsPin })
+    m.pinTask.observeField("response", "onKidsPinChecked")
+end sub
+
+sub onKidsPinChecked(ev as Object)
+    r = ev.getData()
+    if r = invalid then return
+    if r.ok <> true then
+        if r.error <> invalid then m.pinPad.error = AnyToStr(r.error) else m.pinPad.error = "Wrong PIN"
+        return
+    end if
+    m.pinPad.callFunc("close", {})
+    startHandoff(m.pinFor)
+end sub
+
+sub onKidsPinCancel()
+    m.kidsPin = ""
+    focusSelf()
+end sub
+
+sub startHandoff(r as Object)
+    it = m.cur
     m.handRow = r
     m.webUrl = ""
     if r.kind = "service" then
@@ -512,6 +564,10 @@ sub sendHandoff(action as String)
     m.handAction = action
     m.installOffer = false
     body = { action: action, title: AnyToStr(it.title), year: AnyToNum(it.year), kind: AnyToStr(it.kind), ip: DeviceIp() }
+    if m.global.profilesOn = true then                 ' the CDN refuses a Kids profile's hand-off without the PIN
+        body.viewer = AnyToStr(m.global.viewerId)
+        body.pin = AnyToStr(m.kidsPin)
+    end if
     if m.handRow.kind = "service" then
         body["service"] = AnyToStr(m.handRow.svc.id)
         body["contentId"] = AnyToStr(m.handRow.svc.contentId)      ' quoted key keeps its case in the JSON
@@ -594,6 +650,7 @@ sub closeLaunch()
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    KeyPing()
     if not press then return false
     if m.mode = "launch" then
         if key = "OK" and m.installOffer = true then

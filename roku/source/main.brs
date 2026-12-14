@@ -9,7 +9,13 @@ sub Main(args as Dynamic)
     viewer = ViewerIdentity()
     g.addFields({ cdn: cfg.cdn, appVersion: "1.1.0", compatAudio: NeedsCompatAudio(cfg), viewerId: viewer.id, viewerName: viewer.name,
                   screenName: "Home", appMem: {} })
+    ' profiles build (config "profiles": true): viewerId becomes the chosen profile's viewer ("<tv>~<profile>"),
+    ' deviceId stays the TV's. A profile is picked after the intro (ProfilePicker).
+    g.addFields({ profilesOn: cfg.profiles, deviceId: viewer.id, deviceName: viewer.name, profileId: "main",
+                  profileKind: "adult", profileName: "", profileAvatar: "" })
 
+    g.addField("keyPing", "boolean", true)        ' screensaver idle clock (KeyPing in Utils.brs)
+    g.addField("ssChanged", "boolean", true)
     scene = screen.CreateScene("MainScene")
     screen.show()
 
@@ -122,12 +128,13 @@ end function
 
 ' The CDN address is written into pkg:/config.json by build.sh (your Mac's LAN IP).
 function LoadConfig() as Object
-    cfg = { cdn: "http://127.0.0.1:8787", compatAudio: "auto" }
+    cfg = { cdn: "http://127.0.0.1:8787", compatAudio: "auto", profiles: false }
     raw = ReadAsciiFile("pkg:/config.json")
     if raw <> invalid and raw <> "" then
         j = ParseJson(raw)
         if j <> invalid and j.cdn <> invalid and j.cdn <> "" then cfg.cdn = j.cdn
         if j <> invalid and j.compatAudio <> invalid then cfg.compatAudio = LCase(j.compatAudio)
+        if j <> invalid and j.profiles <> invalid then cfg.profiles = (j.profiles = true)
     end if
     return cfg
 end function

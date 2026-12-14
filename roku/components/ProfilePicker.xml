@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Profiles build: "Who's watching?" after the intro, and from the profile row in the side menu.
+     LEFT / RIGHT choose, OK opens a profile (leaving a Kids profile asks for the TV's PIN), + adds one.
+     result = the profile entered; closed = BACK while a profile is already open. -->
+<component name="ProfilePicker" extends="Group">
+  <interface>
+    <field id="tv" type="string"/>
+    <field id="current" type="assocarray"/>
+    <!-- at start-up: the profile open when the channel last closed (leaving Kids still needs the PIN after a restart) -->
+    <field id="lastViewer" type="string"/>
+    <field id="lastKind" type="string"/>
+    <field id="result" type="assocarray" alwaysNotify="true"/>
+    <field id="closed" type="boolean" alwaysNotify="true"/>
+    <function name="start"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="ProfilePicker.brs"/>
+  <children>
+    <Rectangle id="bg" width="1280" height="720" color="0x1E1B17FF"/>
+    <Poster translation="[542,60]" width="196" height="44" uri="pkg:/images/nexus-logo-small.png"/>
+    <Label id="title" translation="[0,160]" width="1280" horizAlign="center" color="0xE8DFCFFF" text="Who's watching?"/>
+    <Label id="sub" translation="[0,214]" width="1280" horizAlign="center" color="0xA39883FF"/>
+    <Group id="tiles" translation="[0,290]"/>
+    <Label id="msg" translation="[0,560]" width="1280" horizAlign="center" color="0xC8A45CFF"/>
+    <Label id="hint" translation="[0,670]" width="1280" horizAlign="center" color="0x6F6657FF"/>
+
+    <!-- PIN pad: UP/DOWN change the digit, LEFT/RIGHT move, OK enters, BACK cancels -->
+    <Group id="pad" visible="false">
+      <Rectangle width="1280" height="720" color="0x1E1B17E6"/>
+      <Poster translation="[360,200]" width="560" height="320" uri="pkg:/images/round-set-pad.png" blendColor="0x2A2620FF"/>
+      <Label id="padTitle" translation="[360,234]" width="560" horizAlign="center" color="0xE8DFCFFF"/>
+      <Group id="digits" translation="[440,296]"/>
+      <Label id="padError" translation="[360,414]" width="560" horizAlign="center" color="0xB4553CFF"/>
+      <Label id="padHint" translation="[360,462]" width="560" horizAlign="center" color="0x6F6657FF" text="UP / DOWN  DIGIT   ·   LEFT / RIGHT  MOVE   ·   OK  ENTER   ·   BACK  CANCEL"/>
+    </Group>
+  </children>
+</component>

@@ -8,6 +8,10 @@ sub init()
     SetFont(m.top.findNode("limitInfo"), 16)
     SetFont(m.top.findNode("pinHead"), 13, true)
     SetFont(m.top.findNode("pinInfo"), 15)
+    SetFont(m.top.findNode("stingHead"), 13, true)
+    SetFont(m.top.findNode("stingInfo"), 15)
+    SetFont(m.top.findNode("ssHead"), 13, true)
+    SetFont(m.top.findNode("ssInfo"), 15)
     SetFont(m.top.findNode("status"), 16, true)
     SetFont(m.top.findNode("hint"), 13)
     SetFont(m.top.findNode("credits"), 12)
@@ -24,6 +28,8 @@ sub init()
     m.flow = invalid
     buildChips()
     buildPinButton()
+    buildStingButton()
+    buildSaverButtons()
     buildDigits()
     m.top.observeField("focusedChild", "render")
 end sub
@@ -38,6 +44,9 @@ sub focusIn(params as Dynamic)
 end sub
 
 sub load()
+    if m.global.profilesOn = true then           ' the limit is this profile's; the PIN is shared by the TV's profiles
+        m.top.findNode("sub").text = "PARENTAL CONTROLS  ·  " + UCase(AnyToStr(m.global.profileName)) + "  ·  ONE PIN FOR THIS TV"
+    end if
     m.stateTask = ApiGet("/api/viewer/state", "onState", { viewer: m.global.viewerId })
 end sub
 
@@ -100,6 +109,106 @@ sub buildPinButton()
     SetFont(m.pinLb, 17, true)
 end sub
 
+sub buildStingButton()
+    holder = m.top.findNode("stingBtn")
+    m.stingBg = holder.createChild("Poster")        ' rounded button, tinted
+    m.stingBg.uri = "pkg:/images/round-set-pin.png"
+    m.stingBg.width = 220
+    m.stingBg.height = 52
+    m.stingLb = holder.createChild("Label")
+    m.stingLb.width = 220
+    m.stingLb.height = 52
+    m.stingLb.horizAlign = "center"
+    m.stingLb.vertAlign = "center"
+    SetFont(m.stingLb, 17, true)
+end sub
+
+' screensaver: on/off, photo set, idle minutes
+sub buildSaverButtons()
+    holder = m.top.findNode("ssBtns")
+    m.ssCol = 0
+    m.ssBtns = []
+    x = 0
+    for each w in [240, 150, 180]
+        g = holder.createChild("Group")
+        g.translation = [x, 0]
+        bg = g.createChild("Poster")
+        bg.uri = "pkg:/images/round-set-pin.png"
+        bg.width = w
+        bg.height = 52
+        lb = g.createChild("Label")
+        lb.width = w
+        lb.height = 52
+        lb.horizAlign = "center"
+        lb.vertAlign = "center"
+        SetFont(lb, 17, true)
+        m.ssBtns.Push({ bg: bg, lb: lb })
+        x = x + w + 14
+    end for
+end sub
+
+sub renderSaver(focused as Boolean)
+    on = ScreensaverOn()
+    st = ScreensaverSet()
+    wait = ScreensaverWaitLabel()
+    k = ScreensaverWaitKey()
+    if k = "30s" then
+        waitWords = "30 seconds"
+    else
+        waitWords = k + " minutes"
+    end if
+    if on then
+        m.ssBtns[0].lb.text = "SCREENSAVER: ON"
+    else
+        m.ssBtns[0].lb.text = "SCREENSAVER: OFF"
+    end if
+    if st = "both" then
+        m.ssBtns[1].lb.text = "BOTH"
+        what = "the 1970s and 1980s"
+    else
+        m.ssBtns[1].lb.text = st
+        what = "the " + st
+    end if
+    m.ssBtns[2].lb.text = "AFTER " + wait
+    if on then
+        m.top.findNode("ssInfo").text = "Racing photos from " + what + " fade in every 7 seconds after " + waitWords + " without a button press."
+    else
+        m.top.findNode("ssInfo").text = "No screensaver: the screen stays as it is when NEXUS sits idle."
+    end if
+    for i = 0 to 2
+        b = m.ssBtns[i]
+        if focused and m.zone = "ss" and i = m.ssCol and not m.pad.visible then
+            b.bg.blendColor = m.t.ochre
+            b.lb.color = m.t.dark
+        else
+            b.bg.blendColor = m.t.surface
+            if on or i = 0 then
+                b.lb.color = m.t.text
+            else
+                b.lb.color = m.t.dim
+            end if
+        end if
+    end for
+end sub
+
+sub saverOK()
+    if m.ssCol = 0 then
+        if ScreensaverOn() then
+            SetScreensaver("ssOn", "0")
+        else
+            SetScreensaver("ssOn", "1")
+        end if
+    else if not ScreensaverOn() then
+        return
+    else if m.ssCol = 1 then
+        sets = { "1970s": "1980s", "1980s": "both", "both": "1970s" }
+        SetScreensaver("ssSet", sets[ScreensaverSet()])
+    else
+        waits = { "30s": "2", "2": "5", "5": "10", "10": "20", "20": "30s" }
+        SetScreensaver("ssWait", waits[ScreensaverWaitKey()])
+    end if
+end sub
+
 sub buildDigits()
     m.digitBoxes = []
     for i = 0 to 3
@@ -160,6 +269,22 @@ sub render()
     else
         m.pinBg.blendColor = m.t.surface
         m.pinLb.color = m.t.text
+    end if
+    if StingEnabled() then
+        m.stingLb.text = "NEXUS INTRO: ON"
+        m.top.findNode("stingInfo").text = "A short NEXUS intro plays before each movie or series."
+    else
+        m.stingLb.text = "NEXUS INTRO: OFF"
+        m.top.findNode("stingInfo").text = "Movies and series start straight away (after any ad)."
+    end if
+    renderSaver(focused)
+    stingOn = focused and m.zone = "sting" and not m.pad.visible
+    if stingOn then
+        m.stingBg.blendColor = m.t.ochre
+        m.stingLb.color = m.t.dark
+    else
+        m.stingBg.blendColor = m.t.surface
+        m.stingLb.color = m.t.text
     end if
 end sub
 
@@ -287,6 +412,7 @@ sub onSaved(ev as Object)
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    KeyPing()
     if not press then return false
     if m.pad.visible then
         if key = "back" then
@@ -322,7 +448,7 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
         else
             return false
         end if
-    else
+    else if m.zone = "pin" then
         if key = "up" then
             m.zone = "chips"
         else if key = "OK" then
@@ -330,6 +456,34 @@ function onKeyEvent(key as String, press as Boolean) as Boolean
             startPinChange()
         else if key = "left" then
             return false
+        else if key = "down" then
+            m.zone = "sting"
+        else
+            return false
+        end if
+    else if m.zone = "sting" then
+        if key = "up" then
+            m.zone = "pin"
+        else if key = "OK" then
+            SetStingEnabled(not StingEnabled())      ' this TV only, no PIN needed
+        else if key = "left" then
+            return false
+        else if key = "down" then
+            m.zone = "ss"
+            m.ssCol = 0
+        else
+            return false
+        end if
+    else
+        if key = "up" then
+            m.zone = "sting"
+        else if key = "OK" then
+            saverOK()                                ' this TV only, no PIN needed
+        else if key = "left" then
+            if m.ssCol = 0 then return false         ' MainScene opens the menu
+            m.ssCol = m.ssCol - 1
+        else if key = "right" then
+            if m.ssCol < 2 then m.ssCol = m.ssCol + 1
         else if key = "down" then
             ' nothing below
         else

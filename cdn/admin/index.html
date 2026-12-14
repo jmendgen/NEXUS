@@ -21,7 +21,7 @@
   .grid{display:grid;grid-template-columns:340px 1fr;gap:24px}
   @media(max-width:900px){.grid{grid-template-columns:1fr}}
   .card{background:var(--panel);border:1px solid var(--line);padding:18px}
-  h2{font-size:13px;letter-spacing:.25em;text-transform:uppercase;color:var(--muted);margin:0 0 14px;font-weight:600}
+  h2{font-size:13px;letter-spacing:.25em;text-transform:uppercase;color:var(--text);margin:0 0 14px;font-weight:600}
   .list{display:flex;flex-direction:column;gap:6px;max-height:70vh;overflow:auto}
   .item{display:flex;gap:10px;align-items:center;padding:8px;background:var(--surface);cursor:pointer;border-left:3px solid transparent}
   .item.on{border-left-color:var(--ochre)} .item img{width:36px;height:54px;object-fit:cover;background:#000}
@@ -86,6 +86,9 @@
   .acbtns{margin-left:auto;display:flex;gap:6px} .acrow .btn{padding:4px 12px;font-size:11px}
   #acToggle.on{background:#7fae5a;color:#1e1b17;border-color:#7fae5a} #acToggle.off{background:var(--red);color:var(--text);border-color:var(--red)} .legend em{font-style:normal;display:inline-block;width:14px;height:3px;vertical-align:middle;margin:0 4px 0 10px}
   .hidden{display:none}
+  details.fold>summary{cursor:pointer;list-style:none} details.fold>summary::-webkit-details-marker{display:none}
+  details.fold>summary h2,details.fold>summary h2 .muted{color:var(--text)} details.fold>summary h2{display:inline-block;margin:0} details.fold>summary h2::before{content:'\25B6\FE0E';display:inline-block;width:16px;font-size:.85em;letter-spacing:0;color:var(--text);transition:transform .15s}
+  details.fold[open]>summary h2::before{transform:rotate(90deg)} details.fold[open]>summary{margin-bottom:12px} details.fold .fold-sub{margin:4px 0 0 16px;font-size:13px;color:var(--muted)}
 </style>
 </head>
 <body>
@@ -218,7 +221,8 @@
       <div><label>Viewer</label><select id="axViewer" onchange="explainAds()"></select></div>
     </div>
     <div id="axNote" class="muted" style="margin:8px 0"></div>
-    <table><thead><tr><th>Ad</th><th>Chance</th><th>Score</th><th>Genre fit</th><th>Tone</th><th>Pacing</th><th>Seen today</th><th>Blocked because</th></tr></thead><tbody id="axRows"></tbody></table>
+    <table><thead><tr><th>Ad</th><th>Chance</th><th>Score</th><th>Genre fit</th><th>Tone</th><th>Pacing</th><th title="Skip-aware learning: watch-through rate learned for skippable ads in these genres (factor 0.25–1.75 on the score)">Learned</th><th>Seen today</th><th>Blocked because</th></tr></thead><tbody id="axRows"></tbody></table>
+    <p class="muted" style="margin-top:8px">The picker learns from skips: each skippable ad keeps a watch-through rate per genre (0% = skipped at once, 100% = watched to the end) and each draw samples from it, so ads viewers watch win more often while new ads still get tried. Learning is per ad and genre, never per viewer. <button class="btn ghost" style="padding:2px 8px;font-size:11px" onclick="resetLearning()">Reset learning</button></p>
   </div>
 </section>
 
@@ -326,8 +330,8 @@
 </section>
 
 <section id="tab-radio" class="hidden">
-  <div class="card">
-    <h2>Live radio stations (personal use)</h2>
+  <div class="card"><details class="fold">
+    <summary><h2>Live radio stations (personal use) <span class="muted" id="liveRadioCount"></span></h2></summary>
     <p class="muted">Real stations streaming live. They sit on the <b>first preset keys</b>, before the Internet Archive stations.
       A Roku plays the broadcaster's stream directly; the CDN doesn't relay or record it (only the simulator, which can't play an
       endless stream, gets it in short pieces through the CDN). Most stations license their stream for their own site and apps only,
@@ -336,15 +340,15 @@
       many streams carry inside the audio; it's shown on the receiver's display.</p>
     <div id="liveRadioRows"></div>
     <div class="bar"><button class="btn ghost" onclick="addLiveRadio()">Add station</button><button class="btn" onclick="saveLiveRadio()">Save live stations</button></div>
-  </div>
-  <div class="card">
-    <h2>Internet Archive stations</h2>
+  </details></div>
+  <div class="card"><details class="fold">
+    <summary><h2>Internet Archive stations <span class="muted" id="radioCount"></span></h2></summary>
     <p class="muted">Each station is built from old-time radio and airchecks on the <b>Internet Archive</b>, by programme <b>titles</b> (or recording identifiers). It is cached for a week and played as a 24-hour line-up. Radio carries no ads.
       Channel numbers follow the preset keys: the archive stations come straight after the live stations, and the CDN numbers them when you save.</p>
     <div class="bar" style="margin:0 0 12px"><button class="btn" onclick="saveGuide('radio')">Save stations</button><button class="btn ghost" onclick="refreshGuide('radio')">Rebuild all line-ups</button></div>
     <div id="radioRows"></div>
     <p class="muted" id="radioHidden"></p>
-  </div>
+  </details></div>
 </section>
 
 <!-- MEDIA -->
@@ -518,7 +522,8 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
   document.querySelectorAll('main > section').forEach(s => s.classList.toggle('hidden', s.id !== 'tab-' + b.dataset.tab));
-  ({media: loadFiles, stats: renderStats, ads: renderAds, live: () => { renderLive(); loadYt(); loadKick(); }, rules: renderRules, premium: loadPremium, trailers: () => loadGuide('trailers'), nexustv: () => loadGuide('nexustv'), radio: () => { loadGuide('radio'); loadLiveRadio(); }})[b.dataset.tab]?.();
+  document.querySelectorAll('#tab-' + b.dataset.tab + ' details.fold').forEach(d => d.open = false);   // folded sections start collapsed on entry
+  ({media: loadFiles, stats: renderStats, ads: renderAds, live: () => { renderLive(); loadYt(); loadKick(); }, rules: renderRules, premium: loadPremium, trailers: () => loadGuide('trailers'), nexustv: () => { window.NX_OPEN = new Set(); loadGuide('nexustv'); }, radio: () => { loadGuide('radio'); loadLiveRadio(); }})[b.dataset.tab]?.();
   if (b.dataset.tab === 'monitor') startMonitor(); else stopMonitor();
   if (b.dataset.tab === 'agents') startAgents(); else stopAgents();
   if (b.dataset.tab === 'testenv') startTest(); else stopTest();
@@ -822,6 +827,8 @@ function targetForm(a, i) {
       <div><label>Impression goal (0 = none)</label><input id="tg_goalImpressions${i}" type="number" min="0" value="${+a.goalImpressions || 0}"></div>
       <div><label>Campaign start</label><input id="tg_startDate${i}" type="date" value="${esc(a.startDate || '')}"></div>
       <div><label>Campaign end</label><input id="tg_endDate${i}" type="date" value="${esc(a.endDate || '')}"></div>
+    </div><div class="row">
+      <div><label><input id="tg_kidsSafe${i}" type="checkbox" ${a.kidsSafe ? 'checked' : ''} style="width:auto;margin-right:6px">Kids-safe (may play on Kids profiles, chosen by context only)</label></div>
     </div>
     <div class="bar"><button class="btn" onclick="saveTarget(${i})">Save targeting</button></div>`;
 }
@@ -831,6 +838,7 @@ async function saveTarget(i) {
   ['category', 'tone', 'minRating', 'competitorGroup', 'startDate', 'endDate'].forEach(k => a[k] = $('tg_' + k + i).value.trim());
   ['targetGenres', 'excludeGenres'].forEach(k => a[k] = $('tg_' + k + i).value.split(',').map(g => g.trim()).filter(Boolean));
   ['skipAfter', 'freqCap', 'goalImpressions'].forEach(k => a[k] = +$('tg_' + k + i).value || 0);
+  a.kidsSafe = $('tg_kidsSafe' + i).checked;
   DB.ads[i] = await api('PUT', '/api/admin/ads/' + a.id, a); toast('Targeting saved'); renderAds();
 }
 async function explainAds() {
@@ -850,10 +858,14 @@ async function explainAds() {
   const sg = v => (v > 0 ? '+' : '') + v;
   $('axRows').innerHTML = AX.ads.map(r => `<tr style="${r.eligible ? '' : 'opacity:.55'}">
     <td>${esc(r.name)}</td><td>${r.eligible ? r.share + '%' : '–'}</td><td>${r.eligible ? r.score : '–'}</td>
-    <td>${sg(r.context)}</td><td>${sg(r.tone)}</td><td>${sg(r.pacing)}</td><td>${r.seenToday}</td>
+    <td>${sg(r.context)}</td><td>${sg(r.tone)}</td><td>${sg(r.pacing)}</td><td>${r.watchRate == null ? '<span class="muted">not skippable</span>' : '×' + r.learned + ' <span class="muted">(' + Math.round(100 * r.watchRate) + '% · ' + r.evidence + ' plays · ' + esc(r.basis) + ')</span>'}</td><td>${r.seenToday}</td>
     <td>${esc(r.blocked.join('; '))}</td></tr>`).join('');
 }
 // ---------- IMDb ratings (CDN reads IMDb's official daily ratings file; see cdn/imdb_ratings.py)
+async function resetLearning() {
+  if (!confirm('Forget what the ad picker has learned from skips? Impressions and skip counts stay; engagement starts again from zero.')) return;
+  await api('DELETE', '/api/admin/ads/learning'); await load(); renderAds(); toast('Ad learning reset');
+}
 async function updateImdb() {
   const btn = $('imdbBtn'), out = $('imdbOut');
   btn.disabled = true; out.textContent = 'Reading IMDb ratings…';
@@ -904,6 +916,7 @@ async function saveRules() {
 let LR = [];
 async function loadLiveRadio() { LR = (await api('GET', '/api/admin/radio/live')).stations; renderLiveRadio(); }
 function renderLiveRadio() {
+  $('liveRadioCount').textContent = '· ' + LR.length;
   const f = (i, k, label, ph = '') => `<div><label>${label}</label><input value="${esc(LR[i][k] ?? '')}" placeholder="${ph}" onchange="LR[${i}].${k}=this.value"></div>`;
   $('liveRadioRows').innerHTML = LR.length ? LR.map((c, i) => `<div class="card" style="margin-bottom:12px;background:var(--surface)">
     <div class="row"><div style="max-width:70px"><label>Ch.</label><input value="${c.enabled === false ? 'off' : (c.number ?? '')}" disabled title="Numbered by the CDN in list order when you save"></div>${f(i, 'name', 'Name')}${f(i, 'id', 'Id', 'classicalfm')}
@@ -1025,6 +1038,7 @@ function renderGuide(g) {
   // Radio: archive stations that are off have been replaced by live stations, so they're hidden unless asked for
   const shown = (c) => g !== 'radio' || c.enabled !== false || RADIO_SHOW_OFF;
   if (g === 'radio') { const off = D.channels.filter(c => c.enabled === false).length;
+    $('radioCount').textContent = '· ' + (D.channels.length - off);
     $('radioHidden').innerHTML = !off ? '' : RADIO_SHOW_OFF ? `<a href="#" onclick="RADIO_SHOW_OFF=false;renderGuide('radio');return false">Hide the ${off} stations replaced by live radio</a>`
       : `${off} archive stations replaced by live radio are hidden · <a href="#" onclick="RADIO_SHOW_OFF=true;renderGuide('radio');return false">show them</a>`; }
   const cards = D.channels.map((c, i) => { if (!shown(c)) return ''; const st = D.status[c.id] || {};
@@ -1074,6 +1088,7 @@ function renderGuide(g) {
   $(g + 'Rows').innerHTML = g === 'nexustv' && D.sections ? nexusSections(D, cards) : cards.join('');
 }
 // Nexus TV: one block per guide tab, in the guide's order; every section numbers its channels from 1
+// Sections open only when clicked; auto-refreshes keep the ones you opened (NX_OPEN), re-entering the tab collapses them all
 function nexusSections(D, cards) {
   const col = c => '#' + String(c.color || '0x46637FFF').slice(2, 8);
   return D.sections.map(s => {
@@ -1081,8 +1096,9 @@ function nexusSections(D, cards) {
     const n = idx.length + s.live.length;
     const live = s.live.length ? `<div class="muted" style="margin:0 0 10px">${s.id === 'ard' ? 'Live channels (personal use, set in db.json → nexustvLive):' : 'Live:'}
       ${s.live.map(c => `<span style="display:inline-block;margin:4px 8px 0 0;padding:2px 8px;border-left:4px solid ${col(c)};background:var(--surface)">${String(c.number).padStart(2, '0')} ${esc(c.name)}</span>`).join('')}</div>` : '';
-    return `<details open style="margin:0 0 18px"><summary style="cursor:pointer"><h3 style="display:inline;margin:0">${esc(s.title)} · ${n}</h3>
-      <span class="muted" style="margin-left:8px">${esc(s.subtitle)}</span></summary><div style="margin-top:10px">${live}${idx.map(([, i]) => cards[i]).join('')}</div></details>`;
+    const open = (window.NX_OPEN || new Set()).has(s.id) ? ' open' : '';   // sections start collapsed each time the tab is entered
+    return `<details class="fold"${open} ontoggle="NX_OPEN[this.open ? 'add' : 'delete']('${s.id}')" style="margin:0 0 18px"><summary><h2>${esc(s.title)} <span class="muted">· ${n}</span></h2>
+      <p class="fold-sub">${esc(s.subtitle)}</p></summary><div style="margin-top:10px">${live}${idx.map(([, i]) => cards[i]).join('')}</div></details>`;
   }).join('');
 }
 async function saveGuide(g) { await api('PUT', GUIDES[g].api, {channels: GD[g].channels}); toast('Saved — line-ups with changed searches are rebuilding'); setTimeout(() => loadGuide(g), 1500); }
@@ -1342,9 +1358,17 @@ async function pollAgents() {
   $('agClients').innerHTML = d.clients.length ? d.clients.slice().reverse().map(c => esc(c.name) + ' <span class="muted">· connected ' + ago(c.since) + '</span>').join('<br>') : 'No MCP client has connected yet.';
   $('agViewers').innerHTML = d.viewers.length ? d.viewers.map(v => `
     <div style="border-top:1px solid var(--line);padding:10px 0">
-      <b>${esc(v.name)}</b> <span class="muted">· ${esc(v.viewer)} · seen ${ago(v.lastSeen)}</span>
+      <b>${esc(v.profile ? v.profile.name : v.name)}</b> ${v.profile ? `<span class="pill">${v.profile.kind === 'kids' ? 'KIDS' : 'PROFILE'}</span>` : ''}
+      <span class="muted">· ${esc(v.viewer)} · seen ${ago(v.lastSeen)}</span>
+      ${v.profile ? `<div class="muted" style="margin:4px 0">Profile on TV ${esc(v.profile.tv)} ·
+        <button class="btn ghost" style="padding:2px 10px" onclick="profRename('${esc(v.profile.tv)}','${esc(v.profile.id)}')">Rename</button>
+        <button class="btn ghost" style="padding:2px 10px" onclick="profKind('${esc(v.profile.tv)}','${esc(v.profile.id)}','${v.profile.kind === 'kids' ? 'adult' : 'kids'}')">Make ${v.profile.kind === 'kids' ? 'adult' : 'Kids'}</button>
+        ${v.profile.id !== 'main' ? `<button class="btn ghost" style="padding:2px 10px" onclick="profDelete('${esc(v.profile.tv)}','${esc(v.profile.id)}')">Delete profile</button>` : ''}</div>` : ''}
       <div class="muted" style="margin:4px 0">Watched: ${v.history.map(h => esc(h.title) + ' ' + Math.round(h.progress * 100) + '%').join(' · ') || '—'}</div>
       <div class="muted" style="margin:4px 0">My List: ${v.myList.map(esc).join(' · ') || '—'} &nbsp;|&nbsp; 👍 ${v.likes.map(esc).join(', ') || '—'} &nbsp;|&nbsp; 👎 ${v.dislikes.map(esc).join(', ') || '—'}</div>
+      ${!v.profile || v.profile.id === 'main' ? `<div class="muted" style="margin:4px 0">Profiles:
+        <button class="btn ghost" style="padding:2px 10px" onclick="profAdd('${esc(v.viewer)}','adult')">+ Adult</button>
+        <button class="btn ghost" style="padding:2px 10px" onclick="profAdd('${esc(v.viewer)}','kids')">+ Kids</button></div>` : ''}
       <div class="muted" style="margin:4px 0">Parental: ${v.parental.maxRating ? 'limit <b>' + esc(v.parental.maxRating) + '</b>' : 'no limit'} · ${v.parental.hasPin ? 'PIN set' : 'no PIN'}
         ${v.parental.hasPin || v.parental.maxRating ? `<button class="btn ghost" style="padding:2px 10px;margin-left:8px" onclick="resetParental('${esc(v.viewer)}')">Reset PIN &amp; limit</button>` : ''}</div>
       ${v.recs ? `<div style="margin-top:6px"><span class="pill">${esc(v.recs.by || 'agent')}</span> <b>${esc(v.recs.headline)}</b> <span class="muted">· ${ago(v.recs.published)}</span>
@@ -1371,6 +1395,22 @@ async function pollAgents() {
 async function resetParental(v) {
   if (!confirm('Remove the PIN and rating limit for this TV?')) return;
   await api('POST', '/api/admin/viewers/reset-parental?viewer=' + encodeURIComponent(v)); toast('Parental controls reset'); pollAgents();
+}
+async function profAdd(tv, kind) {
+  const n = prompt(kind === 'kids' ? 'Name of the Kids profile' : 'Name of the new profile'); if (!n || !n.trim()) return;
+  await api('POST', '/api/admin/profiles/add', {tv, kind, name: n.trim(), avatar: kind === 'kids' ? 'owl' : 'bear'});
+  toast(kind === 'kids' ? 'Kids profile added (limit PG)' : 'Profile added'); pollAgents();
+}
+async function profRename(tv, id) {
+  const n = prompt('New profile name'); if (!n || !n.trim()) return;
+  await api('POST', '/api/admin/profiles/update', {tv, profile: id, name: n.trim()}); toast('Profile renamed'); pollAgents();
+}
+async function profKind(tv, id, kind) {
+  await api('POST', '/api/admin/profiles/update', {tv, profile: id, kind}); toast(kind === 'kids' ? 'Now a Kids profile (limit PG)' : 'Now an adult profile'); pollAgents();
+}
+async function profDelete(tv, id) {
+  if (!confirm('Delete this profile with its watch history, My List and recommendations?')) return;
+  await api('POST', '/api/admin/profiles/delete', {tv, profile: id}); toast('Profile deleted'); pollAgents();
 }
 async function clearRecs(v) { await api('POST', '/api/admin/agents/clear?viewer=' + encodeURIComponent(v)); toast('Recommendations cleared'); pollAgents(); }
 // ---------- connect Claude (agent_connect.py on the CDN)
@@ -1481,8 +1521,8 @@ function teBuildCauses() {
   $('teCauses').innerHTML = TE.causes.map(c => {
     const sc = TE.scenarios.filter(s => s.cause === c.id);
     const sim = sc.filter(s => s.sim), pl = sc.filter(s => s.player);
-    return `<div class="card" style="margin-bottom:16px">
-      <h2>${c.id} · ${esc(c.name)}</h2><p style="margin-top:-6px">${esc(c.summary)}</p>
+    return `<div class="card" style="margin-bottom:16px"><details class="fold">
+      <summary><h2>${c.id} · ${esc(c.name)} <span class="muted">· ${sc.length} test${sc.length === 1 ? '' : 's'}</span></h2><p class="fold-sub">${esc(c.summary)}</p></summary>
       <div class="grid2" style="margin-bottom:8px">
         <div><h2 style="color:var(--text)">On the simulator <span class="muted" style="letter-spacing:0;text-transform:none">· ${sim.length} test${sim.length === 1 ? '' : 's'}</span></h2>
           ${sim.length ? sim.map(s => teScenarioRow(s, 'sim')).join('') : `<p class="muted">${esc(c.logs.simulator[0])}</p>`}</div>
@@ -1492,7 +1532,7 @@ function teBuildCauses() {
       <div class="grid2" style="margin-bottom:0">
         <div><h2>Capturing logs · simulator</h2><ul style="margin:0;padding-left:18px;font-size:13px">${c.logs.simulator.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
         <div><h2>Capturing logs · Roku player</h2><ul style="margin:0;padding-left:18px;font-size:13px">${c.logs.player.map(x => `<li>${esc(x)}</li>`).join('')}</ul></div>
-      </div></div>`;
+      </div></details></div>`;
   }).join('');
 }
 function teRenderDevs() {

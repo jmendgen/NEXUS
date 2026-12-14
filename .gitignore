@@ -10,6 +10,9 @@ cdn/media/hls/
 cdn/media/subtitles/
 # ARD channel logos (ARD's trademarks; Nexus TV's ARD Live section is personal use only)
 cdn/media/images/ard/
+# Screensaver photos (openly licensed, from Wikimedia Commons; rebuild with tools/fetch_screensaver.py,
+# credits and licences are in cdn/data/screensaver.json)
+cdn/media/images/screensaver/
 # Third-party commercials (and their scrub sprites); the generated nexus-ad-* spots are kept
 cdn/media/ads/*
 !cdn/media/ads/nexus-ad-*.mp4

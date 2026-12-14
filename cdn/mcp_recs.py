@@ -18,6 +18,19 @@ import time
 
 # Age ratings from least to most restrictive. Unknown ratings count as the most restrictive.
 RATING_LEVELS = ["G", "PG", "PG-13", "PG-16", "PG-18"]
+KIDS_RATINGS = ["G", "PG", "PG-13"]       # the limits a Kids profile can have
+KIDS_DEFAULT = "PG"
+PROFILE_SEP = "~"
+MAX_PROFILES = 6
+
+
+def owner(vid):
+    """The TV a viewer id belongs to ("<tv>~<profile>" -> "<tv>")."""
+    return str(vid or "").split(PROFILE_SEP, 1)[0]
+
+
+def profile_viewer(tv, pid):
+    return tv if pid == "main" else f"{tv}{PROFILE_SEP}{pid}"
 
 
 def rating_rank(r):
@@ -257,14 +270,14 @@ class Viewers:
     @staticmethod
     def stable(vid):
         """"tvd-" ids are derived from the Roku's publisher id and survive re-installs; "tv-" ids were random."""
-        return str(vid).startswith("tvd-")
+        return str(vid).startswith("tvd-") or PROFILE_SEP in str(vid)
 
     def adopt_legacy(self, vid):
         """The first time a stable id shows up, fold in the old random-id viewers with the same device name
         (earlier builds on the same TV). Returns the ids merged. Runs once per stable viewer."""
         with self.lock:
             v = self.data["viewers"].get(vid)
-            if not v or not self.stable(vid) or v.get("adopted"):
+            if not v or not self.stable(vid) or v.get("adopted") or PROFILE_SEP in str(vid):
                 return []
             olds = [k for k, o in self.data["viewers"].items()
                     if k != vid and not self.stable(k) and (o.get("name") or "") == (v.get("name") or "")]
@@ -356,11 +369,16 @@ class Viewers:
     def parental(self, vid):
         v = self.get(vid) or {}
         p = v.get("parental") or {}
-        return {"maxRating": p.get("maxRating") or "", "hasPin": bool(p.get("pinHash")),
-                "lockedFor": max(0, int(p.get("lockedUntil", 0) - time.time()))}
+        pp = (self.get(owner(vid)) or {}).get("parental") or {}          # the PIN is the TV's (shared by its profiles)
+        mr = p.get("maxRating") or ""
+        if v.get("kind") == "kids" and not mr:
+            mr = KIDS_DEFAULT
+        return {"maxRating": mr, "hasPin": bool(pp.get("pinHash")),
+                "lockedFor": max(0, int(pp.get("lockedUntil", 0) - time.time())), "kids": v.get("kind") == "kids"}
 
     def check_pin(self, vid, pin):
-        """Returns (ok, error). Five wrong tries lock PIN entry for five minutes."""
+        """Returns (ok, error). Five wrong tries lock PIN entry for five minutes. A profile uses its TV's PIN."""
+        vid = owner(vid)
         with self.lock:
             v = self.get(vid, create=True)
             p = v.setdefault("parental", {})
@@ -380,14 +398,90 @@ class Viewers:
 
     def set_parental(self, vid, max_rating=None, new_pin=None):
         with self.lock:
-            v = self.get(vid, create=True)
-            p = v.setdefault("parental", {})
-            if new_pin is not None:
-                p["salt"] = os.urandom(16).hex()
-                p["pinHash"] = self._hash(new_pin, p["salt"])
+            if new_pin is not None:                                   # the TV's PIN
+                pp = self.get(owner(vid), create=True).setdefault("parental", {})
+                pp["salt"] = os.urandom(16).hex()
+                pp["pinHash"] = self._hash(new_pin, pp["salt"])
+                pp.pop("fails", None)
             if max_rating is not None:
-                p["maxRating"] = max_rating
+                v = self.get(vid, create=True)
+                if v.get("kind") == "kids" and max_rating not in KIDS_RATINGS:
+                    max_rating = KIDS_DEFAULT                          # a Kids profile always has a children's limit
+                v.setdefault("parental", {})["maxRating"] = max_rating
             self._dirty = True
+
+    # ---- profiles: each TV can hold several; profile "main" is the TV's own viewer record (its history stays),
+    # the others are viewers "<tv>~<id>" with their own history, My List, ratings, limit and recommendations
+    def profiles(self, tv):
+        with self.lock:
+            v = self.get(tv) or {}
+            lst = v.get("profiles") or [{"id": "main", "name": v.get("profileName") or "Me", "kind": "adult", "avatar": "fox"}]
+            out = []
+            for p in lst:
+                vid = profile_viewer(tv, p["id"])
+                out.append(dict(p, viewer=vid, maxRating=self.parental(vid)["maxRating"],
+                                lastSeen=(self.get(vid) or {}).get("lastSeen", 0)))
+            return out
+
+    def _materialize(self, tv):
+        v = self.get(tv, create=True)
+        if not v.get("profiles"):
+            v["profiles"] = [{"id": "main", "name": v.get("profileName") or "Me", "kind": "adult", "avatar": "fox"}]
+        return v
+
+    def add_profile(self, tv, name, kind, avatar):
+        with self.lock:
+            v = self._materialize(tv)
+            if len(v["profiles"]) >= MAX_PROFILES:
+                raise ValueError(f"A TV can have up to {MAX_PROFILES} profiles")
+            pid = "p" + os.urandom(3).hex()
+            kind = "kids" if kind == "kids" else "adult"
+            v["profiles"].append({"id": pid, "name": (name or avatar or "Profile")[:20], "kind": kind, "avatar": avatar or "owl"})
+            vid = profile_viewer(tv, pid)
+            self.data["viewers"][vid] = {"name": (name or avatar or "Profile")[:20], "created": int(time.time()), "lastSeen": 0,
+                                         "history": {}, "recs": None, "kind": kind, "profileOf": tv, "adopted": int(time.time()),
+                                         "parental": {"maxRating": KIDS_DEFAULT} if kind == "kids" else {}}
+            self._dirty = True
+            return [p for p in self.profiles(tv) if p["id"] == pid][0]
+
+    def update_profile(self, tv, pid, name=None, kind=None, avatar=None, max_rating=None):
+        with self.lock:
+            v = self._materialize(tv)
+            p = next((x for x in v["profiles"] if x["id"] == pid), None)
+            if not p:
+                return None
+            vid = profile_viewer(tv, pid)
+            rec = self.get(vid, create=True)
+            if name:
+                p["name"] = name[:20]
+                if pid == "main":
+                    v["profileName"] = p["name"]
+                else:
+                    rec["name"] = p["name"]
+            if avatar:
+                p["avatar"] = avatar
+            if kind in ("adult", "kids"):
+                p["kind"] = kind
+                rec["kind"] = kind
+                if kind == "kids" and (rec.get("parental") or {}).get("maxRating") not in KIDS_RATINGS:
+                    rec.setdefault("parental", {})["maxRating"] = KIDS_DEFAULT
+            if max_rating is not None:
+                self.set_parental(vid, max_rating=max_rating)
+            self._dirty = True
+            return [x for x in self.profiles(tv) if x["id"] == pid][0]
+
+    def delete_profile(self, tv, pid):
+        with self.lock:
+            v = self.get(tv) or {}
+            if pid == "main" or not any(x["id"] == pid for x in v.get("profiles") or []):
+                return False
+            v["profiles"] = [x for x in v["profiles"] if x["id"] != pid]
+            self.data["viewers"].pop(profile_viewer(tv, pid), None)
+            self._dirty = True
+            return True
+
+    def is_kids(self, vid):
+        return bool(vid) and (self.get(vid) or {}).get("kind") == "kids"
 
     def reset_parental(self, vid):
         with self.lock:
@@ -463,6 +557,7 @@ class RecsMCP:
         for vid, v in self.viewers.all().items():
             recs = v.get("recs") or {}
             out.append({"viewer": vid, "name": v.get("name", vid), "titlesStarted": len(v.get("history", {})),
+                        "profile": "kids" if v.get("kind") == "kids" else "adult",
                         "lastSeen": time.strftime("%Y-%m-%d %H:%M", time.localtime(v.get("lastSeen", 0))),
                         "recommendationsPublished": time.strftime("%Y-%m-%d %H:%M", time.localtime(recs["published"]))
                         if recs.get("published") else None})
@@ -509,9 +604,10 @@ class RecsMCP:
             if t.get("director") and t["director"] != "NEXUS Studio":
                 dir_w[t["director"]] = round(dir_w.get(t["director"], 0) + w, 2)
         my_list = [{"id": tid, "title": titles[tid]["title"]} for tid in v.get("myList", []) if tid in titles]
-        limit = (v.get("parental") or {}).get("maxRating") or ""
+        limit = (v.get("parental") or {}).get("maxRating") or (KIDS_DEFAULT if v.get("kind") == "kids" else "")
         recs = v.get("recs") or {}
         return {"viewer": viewer, "name": v.get("name", viewer), "history": watched,
+                "profile": "kids" if v.get("kind") == "kids" else "adult",
                 "thumbsUp": liked, "thumbsDown": disliked, "myList": my_list,
                 "parentalLimit": limit or None,
                 "genreAffinity": dict(sorted(genre_w.items(), key=lambda kv: -kv[1])),
@@ -519,7 +615,8 @@ class RecsMCP:
                 "currentRecommendations": recs.get("items", []),
                 "note": "progress = fraction watched (series: across all episodes); abandoned = under 25% and untouched "
                         "for a day. Affinities include thumbs (+1/-1). myList = titles the viewer saved to watch later. "
-                        "parentalLimit = highest age rating this viewer may see (null = no limit)."}
+                        "parentalLimit = highest age rating this viewer may see (null = no limit). profile = kids: a child's "
+                        "profile on a shared TV; pick only titles suitable for children."}
 
     def search_catalog(self, type="any", genre="", exclude_finished_by=""):
         hist, parental, thumbs_down = {}, None, set()

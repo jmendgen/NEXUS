@@ -499,6 +499,7 @@ sub pickStation(i as Integer)
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    KeyPing()
     if not press or m.stations.Count() = 0 then return false
     col = m.sel MOD m.cols
     if key = "left" then

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 7-second NEXUS intro: each letter is assembled from horizontal scanlines that stream in from the
+<!-- The intro is the pre-rendered cloud ident (cdn/media/intro/nexus-intro.mp4, 9 s, made from
+     docs/mockups/intro-clouds by tools/encode_intro.swift). If the video can't start within 3 s, or
+     fails, the built-in animation below plays instead.
+     Built-in fallback, 7-second NEXUS intro: each letter is assembled from horizontal scanlines that stream in from the
      left and right (data: pkg:/data/intro.json, made by tools/intro_lines.swift), then the orchestral
      tutti at 4.6 s. Timings are shared with tools/make_intro_sound.py. -->
 <component name="SplashIntro" extends="Group">
@@ -48,6 +51,9 @@
       <FloatFieldInterpolator id="flashO" fieldToInterp="flash.opacity"/>
       <FloatFieldInterpolator id="fadeO" fieldToInterp="fade.opacity"/>
     </Animation>
+    <Rectangle id="vidBg" width="1280" height="720" color="0x000000FF"/>
+    <Video id="vid" width="1280" height="720" enableUI="false" disableScreenSaver="true" visible="true"/>
+    <Timer id="vidTimeout" duration="3.0" repeat="false"/>
     <SoundEffect id="sfx" uri="pkg:/sounds/intro.wav" volume="90"/>
     <Timer id="fallback" duration="0.8" repeat="false"/>
   </children>

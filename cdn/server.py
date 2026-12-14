@@ -50,6 +50,7 @@ import shaper as shaper_mod
 import agent_connect
 import agent_run
 import ardlive
+import livetrim
 import fast
 import trailers as trailers_mod
 import kickchat
@@ -408,8 +409,40 @@ def ad_pool():
     return [a for a in db.data["ads"] if a.get("enabled", True) and (a.get("file") or a.get("url"))]
 
 
+# Kids profiles: which Nexus TV channels they see (KiKA, NASA, architecture and the peaceful aviation channels);
+# db settings "kidsChannels" overrides the list. Trailer+, Live (Kick), Radio and Music are off for kids.
+KIDS_CHANNELS_DEFAULT = ["ard-kika", "nasa-live", "np-moon", "np-humans", "np-universe", "np-planets", "np-earth", "np-flight",
+                         "np-history", "np-people", "nasa-apollo", "nasa-moonwalks", "nasa-launch", "nasa-missions",
+                         "nasa-science", "nasa-station", "av-pioneers", "av-airships", "av-jetage", "av-xplanes",
+                         "av-helicopters", "av-airlines", "av-pilotschool", "av-airshows", "av-history",
+                         "arc-bauhaus", "arc-cities", "arc-home", "arc-building", "arc-landmarks"]
+KIDS_BLOCKED_PATHS = ("/api/radio/", "/api/music", "/api/live/", "/live/", "/api/trailers/", "/api/youtube/")
+KIDS_BLOCKED_MSG = "Not available on a Kids profile"
+
+
+# Filmography age ratings (US MPAA / TV and UK BBFC labels from Wikidata) on NEXUS's scale; no rating = unrated
+FILM_RATING_LEVELS = {"G": "G", "TV-Y": "G", "TV-Y7": "G", "TV-G": "G", "U": "G",
+                      "PG": "PG", "GP": "PG", "M/PG": "PG", "TV-PG": "PG",
+                      "PG-13": "PG-13", "TV-14": "PG-13", "12": "PG-13", "12A": "PG-13",
+                      "R": "PG-16", "15": "PG-16", "A": "PG-16",
+                      "NC-17": "PG-18", "X": "PG-18", "18": "PG-18", "R18": "PG-18", "TV-MA": "PG-18", "REJECTED": "PG-18"}
+
+
+def film_level(label):
+    r = re.sub(r"\s+certificate$", "", str(label or "").strip(), flags=re.I).upper()
+    return FILM_RATING_LEVELS.get(r, "")
+
+
+def kids_channels():
+    return set(db.data.get("settings", {}).get("kidsChannels") or KIDS_CHANNELS_DEFAULT)
+
+
 def ad_context(title=None, viewer=""):
-    """What the smart picker knows about a break: the title's genres and rating plus the viewer."""
+    """What the smart picker knows about a break: the title's genres and rating plus the viewer.
+    A Kids profile gets contextual ads only: kids-safe ads, nothing about the child is used."""
+    if viewer and viewers and viewers.is_kids(viewer):
+        return {"genres": list((title or {}).get("genres") or []), "rating": (title or {}).get("rating") or "",
+                "viewer": "", "parental": "G", "kids": True}
     v = viewers.get(viewer) if viewer and viewers else None
     return {"genres": list((title or {}).get("genres") or []), "rating": (title or {}).get("rating") or "",
             "viewer": viewer or "", "parental": ((v or {}).get("parental") or {}).get("maxRating") or ""}
@@ -423,6 +456,8 @@ def pick_ads(n, exclude=None, ctx=None, max_len=None):
     """Ad decisioning: choose n ads from the enabled pool according to the rotation strategy.
     max_len (seconds): only ads that can play to the end in the time available (PIP over a title)."""
     pool = ad_pool()
+    if (ctx or {}).get("kids"):
+        pool = [a for a in pool if a.get("kidsSafe")]              # none marked kids-safe: no ads for kids
     if max_len is not None:
         pool = [a for a in pool if ad_len(a) <= max_len]
     if not pool or n <= 0:
@@ -1018,7 +1053,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         if "--verbose" in sys.argv or not self.path.startswith(("/media/", "/api/telemetry", "/api/admin/live-stats", "/api/track",
                                                                                    "/api/device/heartbeat", "/api/admin/device-perf", "/api/stats/client",
-                                                                                   "/api/test/beat", "/api/test/state", "/api/test/image")):
+                                                                                   "/api/test/beat", "/api/test/state", "/api/test/image", "/api/nexustv/live/")):
             print("[%s] %s %s" % (time.strftime("%H:%M:%S"), self.address_string(), fmt % args))
 
     @property
@@ -1031,6 +1066,24 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, HEAD")
         self.send_header("Access-Control-Allow-Headers", "*")
         self.send_header("Access-Control-Expose-Headers", "Content-Length, Content-Range, Accept-Ranges")
+
+    def api_screensaver(self, q):
+        """Racing Years screensaver: openly licensed photos from Wikimedia Commons (tools/fetch_screensaver.py),
+        with caption and photographer/licence credit. set = 1970s, 1980s or both."""
+        want = (q.get("set") or ["1970s"])[0].lower()
+        try:
+            with open(os.path.join(ROOT, "data", "screensaver.json"), encoding="utf-8") as f:
+                sets = json.load(f).get("sets", {})
+        except (OSError, ValueError):
+            sets = {}
+        names = ["1970s", "1980s"] if want == "both" else [want]
+        photos = []
+        for n in names:
+            for e in sets.get(n, []):
+                if os.path.exists(os.path.join(ROOT, e["img"].lstrip("/"))):
+                    photos.append({"url": abs_url(self.base, e["img"]), "year": e["year"], "decade": n,
+                                   "caption": e["caption"], "credit": e["credit"]})
+        return self.send_json({"set": want, "seconds": 7, "photos": photos})
 
     def send_json(self, obj, status=200):
         body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -1058,12 +1111,17 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({"error": msg}, status)
 
     def read_json(self):
+        if hasattr(self, "_body_json"):                      # read once; peek_json may have read it already
+            return self._body_json
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n) if n else b"{}"
         try:
-            return json.loads(raw.decode("utf-8") or "{}", object_hook=CIDict)
+            self._body_json = json.loads(raw.decode("utf-8") or "{}", object_hook=CIDict)
         except json.JSONDecodeError:
-            return None
+            self._body_json = None
+        return self._body_json
+
+    peek_json = read_json
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -1073,6 +1131,7 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- routing
     def route(self):
+        self.__dict__.pop("_body_json", None)                # one handler serves many keep-alive requests
         u = urllib.parse.urlparse(self.path)
         return u.path.rstrip("/") or "/", urllib.parse.parse_qs(u.query)
 
@@ -1082,6 +1141,16 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path, q = self.route()
         try:
+            kid = viewers is not None and viewers.is_kids((q.get("viewer") or [""])[0][:64])
+            if kid and (path.startswith(KIDS_BLOCKED_PATHS) or
+                        (path.startswith("/api/nexustv/tune/") and path.rsplit("/", 1)[1] not in kids_channels())):
+                return self.error(403, KIDS_BLOCKED_MSG)
+            if path == "/api/profiles":
+                tv = mcp_recs.owner((q.get("tv") or [""])[0][:64])
+                if not tv:
+                    return self.error(400, "tv is required")
+                return self.send_json({"tv": tv, "profiles": viewers.profiles(tv), "hasPin": viewers.parental(tv)["hasPin"],
+                                       "kidsRatings": mcp_recs.KIDS_RATINGS, "max": mcp_recs.MAX_PROFILES})
             if path == "/":
                 return self.redirect("/admin")
             if path in ("/admin", "/admin/index.html"):
@@ -1094,6 +1163,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.serve_premium(path)
             if path == "/api/health":
                 return self.send_json({"ok": True, "name": "NEXUS CDN", "time": int(time.time())})
+            if path == "/api/screensaver":
+                return self.api_screensaver(q)
             if path.startswith("/api/test/"):
                 return self.api_test_get(path, q)
             if path == "/api/home":
@@ -1190,6 +1261,9 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/api/nexustv/tune/([^/]+)$", path)
             if m:
                 return self.api_fast_tune(m.group(1), q, nexustv)
+            m = re.match(r"^/api/nexustv/live/([^/]+)/(master|pl)\.m3u8$", path)
+            if m:
+                return self.ard_live_playlist(m.group(1), m.group(2), q)
             if path == "/api/admin/nexustv":
                 return self.send_json(fast_admin(nexustv, "nexustv"))
             if path == "/api/admin/fast":
@@ -1198,24 +1272,28 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json({"items": youtube.public(db.data["youtube"], self.base, https_get)})
             if path == "/api/admin/youtube":
                 return self.send_json({"items": db.data["youtube"]})
+            if path in ("/api/actors", "/api/actors/filmography", "/api/directors", "/api/directors/filmography"):
+                _, parental = self.viewer_q(q)
+                titles = [t for t in db.data["titles"] if mcp_recs.allowed_for(t, parental)]   # a profile's limit
             if path == "/api/actors":
                 return self.send_json({"actors": [{k: a[k] for k in ("name", "catalogCount", "catalogTitles")}
-                                                  for a in directors.catalog_actors(db.data["titles"])]})
+                                                  for a in directors.catalog_actors(titles)]})
             if path == "/api/actors/filmography":
                 name = (q.get("name") or [""])[0].strip()
-                actors = directors.catalog_actors(db.data["titles"])
+                actors = directors.catalog_actors(titles)
                 if name not in [a["name"] for a in actors]:
                     return self.error(404, "not a catalogue actor")
-                directors.set_hints(actors)
-                return self.send_json(directors.public(directors.get(name, https_get, directors.ACTOR),
-                                                       db.data["titles"], self.base))
+                directors.set_hints(directors.catalog_actors(db.data["titles"]))
+                return self.send_json(self.film_limit(directors.public(directors.get(name, https_get, directors.ACTOR),
+                                                                       db.data["titles"], self.base), parental))
             if path == "/api/directors":
-                return self.send_json({"directors": directors.catalog_directors(db.data["titles"])})
+                return self.send_json({"directors": directors.catalog_directors(titles)})
             if path == "/api/directors/filmography":
                 name = (q.get("name") or [""])[0].strip()
-                if name not in [d["name"] for d in directors.catalog_directors(db.data["titles"])]:
+                if name not in [d["name"] for d in directors.catalog_directors(titles)]:
                     return self.error(404, "not a catalogue director")
-                return self.send_json(directors.public(directors.get(name, https_get), db.data["titles"], self.base))
+                return self.send_json(self.film_limit(directors.public(directors.get(name, https_get), db.data["titles"],
+                                                                       self.base), parental))
             m = re.match(r"^/dir/poster/(Q\d{1,12})\.img$", path)
             if m:
                 try:
@@ -1332,7 +1410,35 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/mcp":
             return self.api_mcp()
         if path == "/api/premium/buy":
+            if viewers.is_kids(str({str(k).lower(): v for k, v in (self.peek_json() or {}).items()}.get("viewer") or "")):
+                return self.error(403, "Buying isn't available on a Kids profile")
             return self.api_premium_buy()
+        if path in ("/api/profiles/add", "/api/profiles/enter", "/api/profiles/rename"):
+            return self.api_profiles_write(path.rsplit("/", 1)[1])
+        if path in ("/api/admin/profiles/update", "/api/admin/profiles/delete", "/api/admin/profiles/add"):
+            b = self.read_json() or {}
+            tvid, pid = mcp_recs.owner(str(b.get("tv") or "")), str(b.get("profile") or "")
+            if path.endswith("/add"):                          # the admin page: no TV PIN needed
+                if viewers.get(tvid) is None:
+                    return self.error(404, "unknown TV")
+                try:
+                    p = viewers.add_profile(tvid, str(b.get("name") or "").strip(), str(b.get("kind") or "adult"),
+                                            str(b.get("avatar") or "owl")[:20])
+                except ValueError as e:
+                    return self.error(400, str(e))
+                print(f"[profiles] {tvid}: admin added {p['kind']} profile {p['name']} ({p['id']})", flush=True)
+                return self.send_json({"ok": True, "profile": p})
+            if path.endswith("/delete"):
+                if not viewers.delete_profile(tvid, pid):
+                    return self.error(400, "can't delete that profile (the TV's main profile stays)")
+                print(f"[profiles] {tvid}: deleted {pid}", flush=True)
+                return self.send_json({"ok": True})
+            mr = b.get("maxRating")
+            if mr is not None and mr != "" and mr not in mcp_recs.RATING_LEVELS:
+                return self.error(400, "unknown rating")
+            p = viewers.update_profile(tvid, pid, name=str(b.get("name") or "").strip() or None, kind=b.get("kind"),
+                                       avatar=b.get("avatar"), max_rating=mr)
+            return self.send_json({"ok": True, "profile": p}) if p else self.error(404, "unknown profile")
         if path == "/api/watch":
             return self.api_watch()
         if path == "/api/telemetry":
@@ -1540,10 +1646,31 @@ class Handler(BaseHTTPRequestHandler):
         base = db.data["settings"].get("genres") or []
         return sorted(set(base) | g)
 
+    def film_limit(self, out, parental):
+        """A filmography for a profile with a rating limit: only films rated within it (Kids: unrated films are
+        hidden too) and only NEXUS matches the profile may play."""
+        if not (parental or {}).get("maxRating"):
+            return out
+        keep = []
+        for it in out["items"]:
+            lvl = film_level(it.get("rating"))
+            if not lvl and not (parental or {}).get("kids"):
+                lvl = "G"                                  # adults with a limit: unrated films stay
+            if not lvl or not mcp_recs.allowed_for({"rating": lvl}, parental):
+                continue
+            if it.get("nexusId") and not mcp_recs.allowed_for(db.title(it["nexusId"]) or {}, parental):
+                continue
+            keep.append(it)
+        years = [i["year"] for i in keep if i["year"]]
+        return dict(out, items=keep, count=len(keep), inNexus=sum(1 for i in keep if i["nexusId"]),
+                    span=f"{min(years)}–{max(years)}" if years else "", hidden=len(out["items"]) - len(keep))
+
     def viewer_q(self, q):
         """(viewer id, parental settings) from ?viewer= — parental is None when no limit applies."""
         vid = ((q or {}).get("viewer") or [""])[0][:64]
         v = viewers.get(vid) if vid else None
+        if (v or {}).get("kind") == "kids":
+            return vid, {"maxRating": viewers.parental(vid)["maxRating"], "kids": True}
         return vid, (v or {}).get("parental")
 
     def api_home(self, q=None):
@@ -1551,6 +1678,8 @@ class Handler(BaseHTTPRequestHandler):
         items = [t for t in self.all_public() if mcp_recs.allowed_for(t, parental)]
         by_pop = sorted(items, key=lambda t: -float(t.get("popularity") or 0))
         prem = [t for t in self.premium_items(vid) if mcp_recs.allowed_for(t, parental)]
+        if (parental or {}).get("kids"):
+            prem = []                                      # nothing to buy on a Kids profile
         rows = [
             {"id": "premium", "title": "Premium", "items": prem},
             {"id": "popular", "title": "Popular", "items": [t for t in by_pop if t["type"] != "live"][:20]},
@@ -1729,6 +1858,64 @@ class Handler(BaseHTTPRequestHandler):
         viewers.set_parental(vid, max_rating=limit, new_pin=str(new_pin) if new_pin is not None else None)
         return self.send_json({"ok": True, "parental": viewers.parental(vid)})
 
+    def api_profiles_write(self, action):
+        """add: a new profile (needs the TV's PIN when one is set; a Kids profile needs a PIN, so one can be
+        chosen here). enter: switching profiles; leaving a Kids profile, or opening a profile marked pinToEnter,
+        needs the PIN."""
+        raw = self.read_json() or {}
+        b = {str(k).lower(): v for k, v in raw.items()} if isinstance(raw, dict) else {}
+        tv = mcp_recs.owner(str(b.get("tv") or "")[:64])
+        if not tv:
+            return self.error(400, "tv is required")
+        has_pin = viewers.parental(tv)["hasPin"]
+        pin, new_pin = str(b.get("pin") or ""), b.get("newpin")
+
+        def pin_ok():
+            if not has_pin:
+                return True, ""
+            return viewers.check_pin(tv, pin)
+        if action == "rename":                               # needs the TV's PIN when one is set
+            name = re.sub(r"\s+", " ", str(b.get("name") or "")).strip()[:20]
+            if not name:
+                return self.error(400, "Type a name")
+            ok, msg = pin_ok()
+            if not ok:
+                return self.send_json({"ok": False, "error": msg, "needPin": True}, 403)
+            p = viewers.update_profile(tv, str(b.get("profile") or ""), name=name)
+            if not p:
+                return self.error(404, "unknown profile")
+            print(f"[profiles] {tv}: renamed {p['id']} to {name}", flush=True)
+            return self.send_json({"ok": True, "profile": p, "profiles": viewers.profiles(tv)})
+        if action == "add":
+            kind = "kids" if b.get("kind") == "kids" else "adult"
+            if viewers.is_kids(str(b.get("from") or "")):
+                return self.send_json({"ok": False, "error": "Switch to a grown-up profile first"}, 403)
+            ok, msg = pin_ok()
+            if not ok:
+                return self.send_json({"ok": False, "error": msg, "needPin": True}, 403)
+            if kind == "kids" and not has_pin:
+                if new_pin is None or not re.fullmatch(r"\d{4}", str(new_pin)):
+                    return self.send_json({"ok": False, "error": "Choose a PIN for this TV first", "needNewPin": True}, 400)
+                viewers.set_parental(tv, new_pin=str(new_pin))
+            try:
+                p = viewers.add_profile(tv, re.sub(r"\s+", " ", str(b.get("name") or "")).strip()[:20], kind,
+                                        str(b.get("avatar") or "")[:20])
+            except ValueError as e:
+                return self.send_json({"ok": False, "error": str(e)}, 400)
+            print(f"[profiles] {tv}: added {p['kind']} profile {p['name']} ({p['id']})", flush=True)
+            return self.send_json({"ok": True, "profile": p, "profiles": viewers.profiles(tv)})
+        # enter
+        target = next((p for p in viewers.profiles(tv) if p["id"] == str(b.get("profile") or "")), None)
+        if not target:
+            return self.error(404, "unknown profile")
+        leaving_kids = viewers.is_kids(str(b.get("from") or "")) and target["kind"] != "kids"
+        if leaving_kids or target.get("pinToEnter"):
+            ok, msg = pin_ok()
+            if not ok:
+                return self.send_json({"ok": False, "error": msg, "needPin": True}, 403)
+        viewers.touch(target["viewer"])
+        return self.send_json({"ok": True, "profile": target})
+
     def api_watch(self):
         b = self.read_json() or {}
         vid, tid = str(b.get("viewer") or "")[:64], str(b.get("titleId") or "")
@@ -1745,7 +1932,12 @@ class Handler(BaseHTTPRequestHandler):
         out = []
         for vid, v in viewers.all().items():
             recs = v.get("recs") or {}
-            out.append({"viewer": vid, "name": v.get("name", vid), "lastSeen": v.get("lastSeen", 0),
+            prof = None
+            if mcp_recs.PROFILE_SEP in vid or v.get("profiles"):
+                tv = mcp_recs.owner(vid)
+                pid = vid.split(mcp_recs.PROFILE_SEP, 1)[1] if mcp_recs.PROFILE_SEP in vid else "main"
+                prof = next((dict(p, tv=tv) for p in viewers.profiles(tv) if p["id"] == pid), None)
+            out.append({"viewer": vid, "name": v.get("name", vid), "lastSeen": v.get("lastSeen", 0), "profile": prof,
                         "myList": [titles.get(i, i) for i in v.get("myList", [])],
                         "likes": [titles.get(k, k) for k, r in (v.get("ratings") or {}).items() if r["value"] > 0],
                         "dislikes": [titles.get(k, k) for k, r in (v.get("ratings") or {}).items() if r["value"] < 0],
@@ -2187,6 +2379,11 @@ class Handler(BaseHTTPRequestHandler):
         # BrightScript lower-cases unquoted object keys (contentId -> contentid): read keys case-blind
         body = {str(k).lower(): v for k, v in (self.read_json() or {}).items()}
         body["contentId"] = body.get("contentid")
+        viewer = str(body.get("viewer") or "")[:64]
+        if viewer and viewers.is_kids(viewer):              # Kids profile: a grown-up's PIN unlocks buying / renting elsewhere
+            ok, msg = viewers.check_pin(viewer, str(body.get("pin") or ""))
+            if not ok or not viewers.parental(viewer)["hasPin"]:
+                return self.send_json({"ok": False, "error": msg or "A grown-up's PIN is needed", "needPin": True}, 403)
         ip = self.client_address[0]
         try:                                            # the Roku reports its own LAN address
             cand = ipaddress.ip_address(str(body.get("ip") or ""))
@@ -2379,6 +2576,18 @@ class Handler(BaseHTTPRequestHandler):
         out = {"now": int(now), "start": start, "end": end, "channels": chans}
         if eng is nexustv:
             out.update(self.ard_epg(start, end, chans))
+        if viewer and viewers.is_kids(viewer):
+            if eng is not nexustv:
+                return self.error(403, KIDS_BLOCKED_MSG)
+            ok = kids_channels()
+            out["channels"] = [c for c in out["channels"] if c["id"] in ok]
+            secs = []
+            for sec in out.get("sections") or []:
+                n = sum(1 for c in out["channels"] if c.get("section") == sec["id"])
+                if n:
+                    secs.append(dict(sec, title=re.sub(r"\d+$", str(n), sec["title"]),
+                                     subtitle=re.sub(r"\b\d+ (ARD )?CHANNELS", f"{n} CHANNELS", sec.get("subtitle", ""))))
+            out["sections"] = secs
         self.send_json(out)
 
     def live_logos(self, c):
@@ -2438,10 +2647,32 @@ class Handler(BaseHTTPRequestHandler):
         self.send_json({
             "channel": {"id": c["id"], "number": c.get("number"), "name": c["name"], "color": c.get("color"),
                         "logo": self.live_logos(c)["logo"], "live": True},
-            "program": dict(self._prog(cur, now), url=c["streamUrl"], streamFormat="hls", live=True, item="", license="",
+            # the CDN's live-edge copy of the playlist (livetrim.py), so a real Roku starts live like the Simulator;
+            # ARD's own link stays as the fallback
+            "program": dict(self._prog(cur, now), url=f"{self.base}/api/nexustv/live/{urllib.parse.quote(c['id'])}/master.m3u8",
+                            fallbackUrl=c["streamUrl"], streamFormat="hls", live=True, item="", license="",
                             fileDuration=0, stream=None, remaining=round(cur["end"] - now, 1)),
             "offset": 0, "fromStart": False, "live": True, "next": self._prog(nxt), "ads": [], "now": int(now),
         })
+
+    def ard_live_playlist(self, cid, kind, q):
+        """Relay a live channel's playlist cut to the live edge (segments still come from the broadcaster)."""
+        c = ardlive.channel(db, cid)
+        if not c:
+            return self.error(404, "no such live channel")
+        try:
+            if kind == "master":
+                text = livetrim.master(c["id"], c["streamUrl"], self.base, https_get)
+            else:
+                u, sig = (q.get("u") or [""])[0], (q.get("s") or [""])[0]
+                if not livetrim.signed_ok(u, sig):
+                    return self.error(403, "unsigned playlist link")
+                text = livetrim.media(u, https_get)
+        except urllib.error.HTTPError as e:
+            return self.error(502, f"{c['name']}: the broadcaster answered {e.code}")
+        except Exception as e:
+            return self.error(502, f"{c['name']}: {e}")
+        self.send_text(text, "application/vnd.apple.mpegurl")
 
     def api_fast_tune(self, cid, q, eng=None):
         eng = eng or tv
@@ -2542,7 +2773,8 @@ class Handler(BaseHTTPRequestHandler):
         """Ad events from the app (POST JSON) or a VAST player (GET ?event=&adId=).
         impression, firstQuartile, midpoint, thirdQuartile, complete, skip (with `at` seconds).
         For skippable ads, `engagement` keeps [sum, count] of how much of the skippable part was watched
-        (skip right at the skip point = 0, watched to the end = 1): the signal phase 2 learns from."""
+        (skip right at the skip point = 0, watched to the end = 1). The same value also goes into adrank's
+        per-genre learning (stats.learned), which the smart picker samples from."""
         body = (self.read_json() if self.command == "POST" else None) or {}
         if q:
             body = CIDict(dict({k: v[0] for k, v in q.items() if v}, **body))
@@ -2576,6 +2808,8 @@ class Handler(BaseHTTPRequestHandler):
                     bump("skipAtSum", round(at, 1))
                 else:
                     frac = 1.0
+                t = db.title(str(body.get("titleId") or "")) if body.get("titleId") else None
+                adrank.record_outcome(st, aid, (t or {}).get("genres") or [], frac)   # skip-aware learning
                 e = st.setdefault("engagement", {}).setdefault(aid, [0.0, 0])
                 e[0] = round(e[0] + frac, 3)
                 e[1] += 1
@@ -2847,6 +3081,13 @@ class Handler(BaseHTTPRequestHandler):
     def admin_write(self, method, path, q):
         coll_map = {"titles": "titles", "ads": "ads", "live": "live"}
         m = re.match(r"^/api/admin/(titles|ads|live)(?:/([^/]+))?$", path)
+        if path == "/api/admin/ads/learning" and method == "DELETE":
+            # forget what skip-aware learning has learned (impressions and skips stay; engagement restarts)
+            with db.lock:
+                db.data["stats"].pop("learned", None)
+                db.data["stats"].pop("engagement", None)
+                db.save()
+            return self.send_json({"ok": True})
         if path == "/api/admin/youtube" and method == "PUT":
             body = self.read_json()
             if not isinstance(body, dict) or not isinstance(body.get("items"), list):

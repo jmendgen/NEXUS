@@ -162,11 +162,16 @@ function MakeItemNode(parent as Object, it as Object) as Object
     return n
 end function
 
-' ---- continue watching (device registry)
+' ---- continue watching (device registry; one list per profile in the profiles build)
+function ProgressKey() as String
+    if m.global.profilesOn = true and AnyToStr(m.global.profileId) <> "main" then return "progress~" + AnyToStr(m.global.profileId)
+    return "progress"
+end function
+
 function ProgressLoad() as Object
     sec = CreateObject("roRegistrySection", "nexus")
-    if sec.Exists("progress") then
-        j = ParseJson(sec.Read("progress"))
+    if sec.Exists(ProgressKey()) then
+        j = ParseJson(sec.Read(ProgressKey()))
         if j <> invalid and type(j) = "roAssociativeArray" then return j
     end if
     return {}
@@ -174,7 +179,46 @@ end function
 
 sub ProgressSave(all as Object)
     sec = CreateObject("roRegistrySection", "nexus")
-    sec.Write("progress", FormatJson(all))
+    sec.Write(ProgressKey(), FormatJson(all))
+    sec.Flush()
+end sub
+
+' per-episode resume points (one record per series in "progress" only remembers the last episode)
+function EpProgKey() as String
+    return "ep" + ProgressKey()
+end function
+
+function EpProgLoad(titleId as String) as Object
+    sec = CreateObject("roRegistrySection", "nexus")
+    if sec.Exists(EpProgKey()) then
+        j = ParseJson(sec.Read(EpProgKey()))
+        if j <> invalid and type(j) = "roAssociativeArray" and j[titleId] <> invalid then return j[titleId]
+    end if
+    return {}
+end function
+
+' data = invalid forgets the episode (watched to the end)
+sub EpProgSet(titleId as String, episodeId as String, data as Dynamic)
+    if titleId = "" or episodeId = "" then return
+    sec = CreateObject("roRegistrySection", "nexus")
+    all = {}
+    if sec.Exists(EpProgKey()) then
+        j = ParseJson(sec.Read(EpProgKey()))
+        if j <> invalid and type(j) = "roAssociativeArray" then all = j
+    end if
+    eps = all[titleId]
+    if eps = invalid then eps = {}
+    if data = invalid then
+        if eps.DoesExist(episodeId) then eps.Delete(episodeId)
+    else
+        eps[episodeId] = data
+    end if
+    if eps.Count() = 0 then
+        if all.DoesExist(titleId) then all.Delete(titleId)
+    else
+        all[titleId] = eps
+    end if
+    sec.Write(EpProgKey(), FormatJson(all))
     sec.Flush()
 end sub
 
@@ -202,6 +246,14 @@ function ProgressList() as Object
     end for
     list.SortBy("updated", "r")
     return list
+end function
+
+' "Ends at": the local clock time (24 h, like the guides) after secsLeft more seconds of playback
+function EndsAt(secsLeft as Dynamic) as String
+    d = CreateObject("roDateTime")
+    d.FromSeconds(d.AsSeconds() + Int(AnyToNum(secsLeft)))
+    d.ToLocalTime()
+    return Pad2(d.GetHours()) + ":" + Pad2(d.GetMinutes())
 end function
 
 function NowSecs() as Integer
@@ -233,6 +285,22 @@ function SubsEnabled() as Boolean
     sec = CreateObject("roRegistrySection", "nexus")
     return sec.Read("subsOn") = "1"
 end function
+
+' the NEXUS sting before movies and episodes: on unless turned off in Settings
+function StingEnabled() as Boolean
+    sec = CreateObject("roRegistrySection", "nexus")
+    return sec.Read("stingOn") <> "0"
+end function
+
+sub SetStingEnabled(enabled as Boolean)
+    sec = CreateObject("roRegistrySection", "nexus")
+    if enabled then
+        sec.Write("stingOn", "1")
+    else
+        sec.Write("stingOn", "0")
+    end if
+    sec.Flush()
+end sub
 
 sub SetSubsEnabled(enabled as Boolean)
     sec = CreateObject("roRegistrySection", "nexus")
@@ -336,3 +404,108 @@ function IconLine(key as String, lbl as Object, parts as Object, size as Integer
     end for
     return g
 end function
+
+' Kids profile: backdrops fade into the blue Kids room (blue fades that reach further, and a softer picture).
+' prefix "home" or "det" picks the fade images; returns true on a Kids profile.
+function KidsBackdrop(top as Object, prefix as String, backdrop as Object, opacity as Float) as Boolean
+    if m.global.profilesOn <> true or AnyToStr(m.global.profileKind) <> "kids" then return false
+    top.findNode("fadeL").uri = "pkg:/images/" + prefix + "-fade-left-kids.png"
+    top.findNode("fadeB").uri = "pkg:/images/" + prefix + "-fade-bottom-kids.png"
+    backdrop.opacity = opacity
+    return true
+end function
+
+' Kids Games: each game's best score, per profile on this TV (0 = none yet)
+function GameBest(game as String) as Integer
+    sec = CreateObject("roRegistrySection", "nexus")
+    k = game + "Best~" + AnyToStr(m.global.profileId)
+    if sec.Exists(k) then return sec.Read(k).ToInt()
+    return 0
+end function
+
+sub SetGameBest(game as String, v as Integer)
+    sec = CreateObject("roRegistrySection", "nexus")
+    sec.Write(game + "Best~" + AnyToStr(m.global.profileId), StrI(v).Trim())
+    sec.Flush()
+end sub
+
+' Kids Games sound effects (pkg:/sounds/game-<name>.wav), one SoundEffect node per sound on the calling screen.
+' GameSfxLoad at init so the first play is instant; sound on/off is one setting for the TV ("gamesSound").
+sub GameSfxLoad(names as Object)
+    if m.sfx = invalid then m.sfx = {}
+    for each nm in names
+        if m.sfx[nm] = invalid then
+            n = m.top.createChild("SoundEffect")
+            if n <> invalid then
+                n.uri = "pkg:/sounds/game-" + nm + ".wav"
+                n.volume = 70
+                m.sfx[nm] = n
+            end if
+        end if
+    end for
+end sub
+
+sub GameSfx(name as String)
+    if not GameSoundOn() then return
+    if m.sfx = invalid or m.sfx[name] = invalid then GameSfxLoad([name])
+    n = m.sfx[name]
+    if n = invalid then return
+    n.control = "stop"
+    n.control = "play"
+end sub
+
+function GameSoundOn() as Boolean
+    sec = CreateObject("roRegistrySection", "nexus")
+    return sec.Read("gamesSound") <> "0"
+end function
+
+sub SetGameSound(onOff as Boolean)
+    sec = CreateObject("roRegistrySection", "nexus")
+    if onOff then sec.Write("gamesSound", "1") else sec.Write("gamesSound", "0")
+    sec.Flush()
+end sub
+
+' ---- Racing Years screensaver (this TV, registry "nexus"): on unless turned off, photo set, idle minutes
+function ScreensaverOn() as Boolean
+    sec = CreateObject("roRegistrySection", "nexus")
+    return sec.Read("ssOn") <> "0"
+end function
+
+function ScreensaverSet() as String
+    sec = CreateObject("roRegistrySection", "nexus")
+    v = sec.Read("ssSet")
+    if v = "1980s" or v = "both" then return v
+    return "1970s"
+end function
+
+' idle time before it starts: "30s", "2", "5" (default), "10" or "20" minutes
+function ScreensaverWaitKey() as String
+    sec = CreateObject("roRegistrySection", "nexus")
+    v = sec.Read("ssWait")
+    if v = "30s" or v = "2" or v = "10" or v = "20" then return v
+    return "5"
+end function
+
+function ScreensaverWaitSecs() as Integer
+    v = ScreensaverWaitKey()
+    if v = "30s" then return 30
+    return v.ToInt() * 60
+end function
+
+function ScreensaverWaitLabel() as String
+    v = ScreensaverWaitKey()
+    if v = "30s" then return "30 SEC"
+    return v + " MIN"
+end function
+
+sub SetScreensaver(key as String, value as String)
+    sec = CreateObject("roRegistrySection", "nexus")
+    sec.Write(key, value)
+    sec.Flush()
+    if m.global.hasField("ssChanged") then m.global.ssChanged = true
+end sub
+
+' every key press anywhere in the app restarts the screensaver's idle clock (MainScene watches keyPing)
+sub KeyPing()
+    if m.global <> invalid and m.global.hasField("keyPing") then m.global.keyPing = true
+end sub

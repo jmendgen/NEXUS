@@ -9,6 +9,7 @@ sub init()
     m.heroSpark = m.top.findNode("heroSpark")
     m.heroDesc = m.top.findNode("heroDesc")
     m.kicker = m.top.findNode("kicker")
+    KidsBackdrop(m.top, "home", m.heroBg, 0.72)
     SetFont(m.heroTitle, 42, true)
     SetFont(m.heroMeta, 17, true)
     SetFont(m.heroGenres, 16)
@@ -274,6 +275,7 @@ function focusedNode(atPos as Dynamic) as Dynamic
 end function
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    KeyPing()
     if press and key = "OK" and m.data = invalid then
         load()
         return true

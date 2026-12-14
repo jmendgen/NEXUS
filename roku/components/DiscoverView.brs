@@ -75,8 +75,10 @@ sub onShow(params as Dynamic)
         fetch()          ' picks up parental-limit changes made in Settings
     end if
     ' people lists are refreshed on every visit, so titles added to the catalogue bring new names
-    m.dirTask = ApiGet("/api/directors", "onDirectors")
-    m.actTask = ApiGet("/api/actors", "onActors")
+    pq = {}
+    if m.global.profilesOn = true then pq.viewer = AnyToStr(m.global.viewerId)    ' only people with titles this profile may see
+    m.dirTask = ApiGet("/api/directors", "onDirectors", pq)
+    m.actTask = ApiGet("/api/actors", "onActors", pq)
 end sub
 
 sub focusIn(params as Dynamic)
@@ -407,7 +409,9 @@ function layoutCard(band as Integer, descSize as Integer, hasDir as Boolean, has
     ' keep the badge on the card: tighter separators first, then the score alone without the badge
     if imdb.visible and meta.boundingRect().width + 8 + 46 > 252 then meta.text = meta.text.Replace("  ·  ", " · ")
     if imdb.visible and meta.boundingRect().width + 8 + 46 > 252 then imdb.visible = false
-    imdb.translation = [20 + meta.boundingRect().width + 8, y]
+    mh = Int(meta.boundingRect().height)
+    if mh <= 0 then mh = 22
+    imdb.translation = [20 + meta.boundingRect().width + 8, y + Int((mh - 22) / 2)]   ' centred on the text line
     y = y + 34
     m.top.findNode("cardGenres").translation = [20, y]
     if m.top.findNode("cardGenres").getChildCount() > 0 then y = y + 42
@@ -474,6 +478,7 @@ sub onGridSelect()
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    KeyPing()
     if not press then return false
     if m.mode = "dropdown" then
         if key = "back" or key = "left" or key = "right" then closeDropdown()

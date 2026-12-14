@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Bunny Hop (Kids Games): hop the bunny over the road and across the river on logs and lily pads into the
+     four burrows. The board is 13 x 13 cells of 44 px; lanes, vehicles and logs are built in HopView.brs. -->
+<component name="HopView" extends="Group">
+  <interface>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="HopView.brs"/>
+  <children>
+    <Rectangle width="1024" height="720" color="0x172330FF"/>
+    <Group id="board" translation="[352,74]" clippingRect="[0,0,572,572]">
+      <Poster width="572" height="572" uri="pkg:/images/hop-board.png"/>
+      <Group id="lanes"/>
+      <Group id="homes"/>
+      <Poster id="bunny" width="44" height="44" uri="pkg:/images/hop-bunny.png"/>
+      <Poster id="ouch" width="44" height="44" visible="false"/>
+    </Group>
+    <!-- covers either side of the board, in case clippingRect is not honoured -->
+    <Rectangle width="352" height="720" color="0x172330FF"/>
+    <Rectangle translation="[924,0]" width="100" height="720" color="0x172330FF"/>
+    <Rectangle translation="[60,58]" width="36" height="4" color="0xF0A0B4FF"/>
+    <Label id="head" translation="[60,70]" width="270" text="Bunny Hop" color="0xE8DFCFFF"/>
+    <Label id="sub" translation="[60,116]" width="270" text="GET HOME TO THE BURROWS" color="0x7F9AB5FF"/>
+    <Group translation="[60,170]">
+      <Label id="scoreHead" width="240" text="SCORE" color="0x7F9AB5FF"/>
+      <Label id="score" translation="[0,20]" width="240" text="0" color="0xE8DFCFFF"/>
+      <Label id="livesHead" translation="[0,80]" width="240" text="LIVES" color="0x7F9AB5FF"/>
+      <Group id="lives" translation="[0,104]"/>
+      <Label id="levelHead" translation="[0,160]" width="240" text="LEVEL" color="0x7F9AB5FF"/>
+      <Label id="level" translation="[0,180]" width="240" text="1" color="0xE8DFCFFF"/>
+      <Label id="bestHead" translation="[0,240]" width="240" text="BEST" color="0x7F9AB5FF"/>
+      <Label id="best" translation="[0,260]" width="240" text="0" color="0xF2C14EFF"/>
+    </Group>
+    <Label id="help" translation="[60,520]" width="270" height="160" wrap="true" lineSpacing="6" color="0x7F9AB5FF"
+      text="ARROWS  hop&#10;PLAY  pause&#10;*  sound on / off&#10;BACK  all games&#10;Ride the logs, dodge the cars"/>
+    <Group id="msg" translation="[438,270]">
+      <Poster width="400" height="180" uri="pkg:/images/game-card.png" blendColor="0x1F2B3AF5"/>
+      <Label id="msgTitle" translation="[0,36]" width="400" horizAlign="center" color="0xE8DFCFFF"/>
+      <Label id="msgText" translation="[30,92]" width="340" height="60" wrap="true" horizAlign="center" color="0x9DB2C8FF"/>
+    </Group>
+    <Timer id="tick" duration="0.033" repeat="true"/>
+    <Timer id="wait" duration="0.8" repeat="false"/>
+  </children>
+</component>
