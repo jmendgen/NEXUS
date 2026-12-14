@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- NEXUS-TestApp only (never in the normal builds). Background work for TestAgent:
+       mode "beat"  : a heartbeat to the CDN's Test Environment every second; the answer can carry a test plan
+       mode "json"  : downloads and parses a very large JSON file again and again (memory test)
+       mode "storm" : writes a field of a render-thread node many thousand times (rendezvous test) -->
+<component name="TestTask" extends="Task">
+  <interface>
+    <field id="mode" type="string"/>
+    <field id="launchId" type="string"/>
+    <field id="runId" type="string"/>
+    <field id="phase" type="string" value="idle"/>
+    <field id="note" type="string"/>
+    <field id="plan" type="assocarray"/>
+    <field id="mb" type="integer" value="24"/>
+    <field id="count" type="integer" value="300000"/>
+    <field id="target" type="node"/>
+    <field id="progress" type="integer"/>
+    <field id="quit" type="boolean" value="false"/>
+  </interface>
+  <script type="text/brightscript" uri="TestTask.brs"/>
+</component>

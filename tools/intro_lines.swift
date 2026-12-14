@@ -120,6 +120,49 @@ func loadImage(_ path: String) -> CGImage? {
 let bg = loadImage(root + "/roku/images/splash-bg.png")
 let glyphs = word.map { loadImage(root + "/roku/images/letter-\($0).png") }
 
+// ---------------------------------------------------------------- rising heart on the last letter
+let HEART = ProcessInfo.processInfo.environment["HEART"] == "1"
+let HEART_T0 = STOPS[4] + 0.25                       // just after the "S" locks in (on the tutti)
+let HEART_RED: UInt32 = 0xE04A3F
+
+/// Heart shape centred on (cx, cy), `size` = full width, in y-down design space.
+func heartPath(_ cx: CGFloat, _ cy: CGFloat, _ size: CGFloat) -> CGPath {
+    let w = size, h = size * 0.9
+    let p = CGMutablePath()
+    let top = cy - h * 0.5, bottom = cy + h * 0.5
+    p.move(to: CGPoint(x: cx, y: bottom))
+    p.addCurve(to: CGPoint(x: cx - w * 0.5, y: top + h * 0.32), control1: CGPoint(x: cx - w * 0.12, y: bottom - h * 0.22), control2: CGPoint(x: cx - w * 0.5, y: top + h * 0.62))
+    p.addArc(center: CGPoint(x: cx - w * 0.25, y: top + h * 0.28), radius: w * 0.25, startAngle: .pi * 1.02, endAngle: .pi * 2, clockwise: false)
+    p.addArc(center: CGPoint(x: cx + w * 0.25, y: top + h * 0.28), radius: w * 0.25, startAngle: .pi, endAngle: .pi * 1.98, clockwise: false)
+    p.addCurve(to: CGPoint(x: cx, y: bottom), control1: CGPoint(x: cx + w * 0.5, y: top + h * 0.62), control2: CGPoint(x: cx + w * 0.12, y: bottom - h * 0.22))
+    p.closeSubpath()
+    return p
+}
+
+func drawHeart(_ c: CGContext, _ t: Double) {
+    let dt = t - HEART_T0
+    if dt < 0 { return }
+    // anchor: top-right terminal of the S
+    let ax = letterX[4] + LW - SW / 2, ay = letterY - 4
+    let pop = dt < 0.35 ? 1.0 + 0.25 * sin(.pi * dt / 0.35) * (1 - dt / 0.35) : 1.0       // small overshoot
+    let grow = easeOutCubic(clamp(dt / 0.3))
+    let rise = easeOutCubic(clamp(dt / 1.4)) * 52 + (dt > 1.4 ? 3 * sin((dt - 1.4) * 3.2) : 0)   // rise, then a gentle bob
+    let drift = 6 * sin(dt * 2.4) * clamp(dt / 0.6)
+    let size = 26 * CGFloat(grow * pop)
+    if size < 0.5 { return }
+    let cx = ax + 4 + CGFloat(drift), cy = ay - 14 - CGFloat(rise)
+    c.saveGState()
+    c.setShadow(offset: .zero, blur: 16, color: rgb(HEART_RED, 0.85))
+    c.setFillColor(rgb(HEART_RED, CGFloat(clamp(dt / 0.15))))
+    c.addPath(heartPath(cx, cy, size)); c.fillPath()
+    c.restoreGState()
+    // soft highlight on the left lobe
+    c.saveGState()
+    c.setFillColor(rgb(0xFFFFFF, 0.28 * CGFloat(grow)))
+    c.fillEllipse(in: CGRect(x: cx - size * 0.36, y: cy - size * 0.36, width: size * 0.18, height: size * 0.14))
+    c.restoreGState()
+}
+
 // ---------------------------------------------------------------- frame renderer
 func frame(_ t: Double) -> CGImage {
     let c = CGContext(data: nil, width: outW, height: outH, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
@@ -200,6 +243,8 @@ func frame(_ t: Double) -> CGImage {
         c.translateBy(x: 640 - CGFloat(tw) / 2, y: 480); c.scaleBy(x: 1, y: -1); c.textPosition = .zero
         CTLineDraw(line, c); c.restoreGState()
     }
+    // optional: a little red heart that pops out of the final "S" and rises (HEART=1)
+    if HEART { drawHeart(c, t) }
     let flash = t >= FINAL ? max(0, 0.32 * (1 - (t - FINAL) / 0.3)) : 0
     // screen-space overlays (undo push-in)
     c.resetClip()

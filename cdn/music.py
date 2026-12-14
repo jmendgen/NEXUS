@@ -1,8 +1,9 @@
-"""NEXUS Music — live recordings from the Internet Archive's Grateful Dead collection.
+"""NEXUS Music — two live recordings from the Internet Archive.
 
-* Picks 5 random shows per day from the most-played part of the collection
-  (https://archive.org/details/GratefulDead) and lists their tracks (VBR MP3 streams).
-* Artwork: the collection's own images (Steal Your Face logo + band photos), cached locally.
+* A fixed line-up (SHOWS): one Grateful Dead soundboard (archive.org/details/GratefulDead) and the
+  Jazz Alliance at Jonesboro Public Library, 2011 (archive.org/details/ja2011-09-27). Tracks are the
+  items' VBR MP3 streams.
+* Artwork: images from the collection / item itself, cached locally.
 * Spectrum: Roku's Audio node doesn't expose PCM, so the CDN analyses the playing track
   (decode with macOS afconvert -> numpy FFT -> 24 log-spaced bands at 10 fps). Only the
   band data is kept; the audio itself is never stored.
@@ -14,6 +15,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import shutil
 import subprocess
 import tempfile
@@ -29,6 +31,14 @@ COLLECTION = "GratefulDead"
 LOGOS = ["GratefulDead_Logo.jpg", "GratefulDeadLogo.jpg", "GratefulDead.jpg"]
 PHOTOS = ["gdmain2.jpg", "gdmain.jpg", "gdmain3.jpg", "gd1970-02-11.jpg", "gd.jpg", "Billbongo.jpg"]
 BANDS, FPS, SR = 24, 10, 22050
+VERSION = 2
+# (item, artist, logo (item, file), photo (item, file))
+SHOWS = [
+    ("gd1978-06-04.sbd.cantor.miller.94407.sbeok.flac16", "Grateful Dead",
+     (COLLECTION, "GratefulDead_Logo.jpg"), (COLLECTION, "gdmain2.jpg")),
+    ("ja2011-09-27", "Jazz Alliance",
+     ("ja2011-09-27", "Jazz_Alliance-621.jpg"), ("ja2011-09-27", "Ron_Horton-681.jpg")),
+]
 
 
 class Music:
@@ -57,16 +67,21 @@ class Music:
             return json.loads(r.read().decode("utf-8", "replace"))
 
     def _artwork(self):
-        """Download the collection artwork once (small JPEGs) so the app loads it from the CDN."""
-        for name in LOGOS + PHOTOS:
+        """Download the shows' artwork once (small JPEGs) so the app loads it from the CDN."""
+        for item, name in [a for s in SHOWS for a in (s[2], s[3])]:
             dest = os.path.join(self.art_dir, name)
             if os.path.exists(dest):
                 continue
             try:
-                with self.get(f"https://archive.org/download/{COLLECTION}/{urllib.parse.quote(name)}",
+                with self.get(f"https://archive.org/download/{item}/{urllib.parse.quote(name)}",
                               timeout=25, headers={"User-Agent": UA}) as r, open(dest + ".part", "wb") as f:
                     shutil.copyfileobj(r, f)
                 os.replace(dest + ".part", dest)
+                try:
+                    import roku_images
+                    roku_images.make_roku_safe(dest, keep_name=True)     # baseline JPEG for every Roku
+                except Exception:  # noqa: BLE001
+                    pass
             except Exception as e:  # noqa: BLE001
                 print(f"[music] artwork {name}: {e}")
 
@@ -83,7 +98,17 @@ class Music:
         except ValueError:
             return 0.0
 
-    def _show(self, ident, idx):
+    @staticmethod
+    def _title_from_name(name):
+        """'ja2011-09-27d1t02_There_Will_Never_Be_Another_You.mp3' -> 'There Will Never Be Another You'."""
+        base = os.path.splitext(name)[0]
+        base = re.sub(r"^.*?d\d+t\d+[_ -]*", "", base)
+        base = base.replace("_", " ").strip()
+        if base.lower() == "talk":
+            return "Talk"
+        return (base[:1].upper() + base[1:]) if base else name
+
+    def _show(self, ident, idx, artist="", logo=None, photo=None):
         meta = self._json(f"https://archive.org/metadata/{urllib.parse.quote(ident)}")
         md = meta.get("metadata", {})
         pick = lambda k: (md.get(k)[0] if isinstance(md.get(k), list) else md.get(k)) or ""
@@ -91,7 +116,10 @@ class Music:
         for f in meta.get("files", []):
             if f.get("format") != "VBR MP3":
                 continue
-            tracks.append({"title": (f.get("title") or os.path.splitext(f["name"])[0]).strip(),
+            size = float(f.get("size") or 0)
+            length = self._secs(f.get("length"))
+            tracks.append({"title": (f.get("title") or self._title_from_name(f["name"])).strip(),
+                           "kbps": int(size * 8 / length / 1000) if length else 0,
                            "track": f.get("track", ""), "name": f["name"],
                            "length": round(self._secs(f.get("length")), 1),
                            "src": f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(f['name'])}"})
@@ -103,38 +131,28 @@ class Music:
         tracks.sort(key=order)
         src = pick("source").lower()
         kind = "SBD" if "sbd" in ident.lower() or "soundboard" in src else "MTX" if "matrix" in src else "AUD"
-        return {"id": ident, "title": pick("title"), "date": pick("date")[:10], "venue": pick("venue"),
-                "location": pick("coverage"), "source": kind, "tracks": tracks,
+        return {"id": ident, "artist": artist or pick("creator"), "title": pick("title"), "date": pick("date")[:10],
+                "venue": pick("venue"), "location": pick("coverage"), "source": kind, "tracks": tracks,
                 "duration": round(sum(t["length"] for t in tracks)),
-                "logo": LOGOS[idx % len(LOGOS)], "photo": PHOTOS[idx % len(PHOTOS)],
+                "logo": (logo or (COLLECTION, LOGOS[0]))[1], "photo": (photo or (COLLECTION, PHOTOS[0]))[1],
                 "page": f"https://archive.org/details/{ident}"}
 
     def build(self, force=False):
         today = date.today().isoformat()
         with self.lock:
-            if self.building or (not force and self.cache.get("day") == today and self.cache.get("shows")):
+            if self.building or (not force and self.cache.get("version") == VERSION and self.cache.get("shows")):
                 return
             self.building = True
         try:
             self._artwork()
-            params = urllib.parse.urlencode([("q", f"collection:{COLLECTION} AND mediatype:etree"), ("fl[]", "identifier"),
-                                             ("rows", "400"), ("sort[]", "downloads desc"), ("output", "json")])
-            docs = self._json("https://archive.org/advancedsearch.php?" + params)["response"]["docs"]
-            rng = random.Random(today if not force else time.time())
-            rng.shuffle(docs)
             shows = []
-            for d in docs:
-                if len(shows) >= 5:
-                    break
+            for i, (ident, artist, logo, photo) in enumerate(SHOWS):
                 try:
-                    s = self._show(d["identifier"], len(shows))
-                    if len(s["tracks"]) >= 3:
-                        shows.append(s)
+                    shows.append(self._show(ident, i, artist, logo, photo))
                 except Exception as e:  # noqa: BLE001
-                    print(f"[music] {d['identifier']}: {e}")
-            shows.sort(key=lambda s: s["date"])
+                    print(f"[music] {ident}: {e}")
             with self.lock:
-                self.cache = {"day": today, "shows": shows}
+                self.cache = {"day": today, "version": VERSION, "shows": shows}
                 with open(self.cache_path + ".tmp", "w", encoding="utf-8") as f:
                     json.dump(self.cache, f)
                 os.replace(self.cache_path + ".tmp", self.cache_path)
@@ -148,12 +166,12 @@ class Music:
 
     def shows(self, base, wait=20):
         today = date.today().isoformat()
-        if self.cache.get("day") != today or not self.cache.get("shows"):
+        if self.cache.get("version") != VERSION or not self.cache.get("shows"):
             threading.Thread(target=self.build, daemon=True).start()
             t0 = time.time()
             while time.time() - t0 < wait and (self.building or not self.cache.get("shows")):
                 time.sleep(0.3)
-                if not self.building and self.cache.get("day") == today:
+                if not self.building and self.cache.get("version") == VERSION:
                     break
         out = []
         for s in self.cache.get("shows", []):
@@ -162,7 +180,7 @@ class Music:
                                          spectrum=f"{base}/api/music/spectrum?u=" + urllib.parse.quote(t["src"], safe=""))
                                     for t in s["tracks"]]))
         return {"shows": out, "building": self.building, "error": self.error,
-                "credit": "Grateful Dead live recordings courtesy of the Internet Archive — streamed for non-commercial listening."}
+                "credit": "Live recordings courtesy of the Internet Archive (Grateful Dead, Jazz Alliance) — streamed for non-commercial listening."}
 
     def allowed(self, url):
         """Only proxy/analyse tracks that belong to the listed shows."""

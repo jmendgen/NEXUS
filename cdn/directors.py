@@ -1,4 +1,7 @@
-"""Director filmographies for the Discover > Director dropdown.
+"""Director and actor filmographies for the Discover > Director / Actor dropdowns.
+
+Directors come from each catalogue title's director field (Wikidata P57 "director"), actors from
+its cast list (Wikidata P161 "cast member"). Both are rebuilt as titles are added to the catalogue.
 
 Sources (all public, no API key):
 * Wikidata (CC0, via the wikidata.org Action API): every film, short, TV film and series an item lists the person as
@@ -7,9 +10,10 @@ Sources (all public, no API key):
 * Wikipedia page images: the cover/poster thumbnail of each title's English article,
   relayed and cached on disk by the CDN (/dir/poster/<Qid>.img).
 
-"Where to watch" is DEMO data: Wikidata's streaming ids are crowd-sourced, region-agnostic
-and can be out of date. A production build would use a licensed availability feed
-(e.g. TMDB watch providers / JustWatch) keyed by the same IMDb ids.
+"Where to watch" comes from Wikidata's streaming ids: crowd-sourced, not region-checked and
+sometimes out of date (a licensed availability feed such as TMDB watch providers / JustWatch,
+keyed by the same IMDb ids, would be more precise). Choosing a service hands the title off to that
+Roku channel through cdn/handoff.py.
 """
 import difflib
 import json
@@ -35,7 +39,7 @@ def set_contact(email):
         WM_UA = f"NEXUS-VOD-demo/1.0 (personal Roku media server; {email}) python-urllib"
 IN_HOUSE = {"nexus studio", ""}
 
-# key, Wikidata property, display name, colour, Roku channel id (for the demo deep link), web URL pattern
+# key, Wikidata property, display name, colour, Roku channel id (hand-off: cdn/handoff.py), web URL pattern
 SERVICES = [
     ("netflix", "P1874", "Netflix", "0xB1060FFF", "12", "https://www.netflix.com/title/{id}"),
     ("prime", "P8055", "Prime Video", "0x1A98FFFF", "13", "https://www.primevideo.com/detail/{id}"),
@@ -83,6 +87,46 @@ def _save():
 
 def _norm(s):
     return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
+
+
+DIRECTOR, ACTOR = "P57", "P161"
+
+
+def _key(name, prop=DIRECTOR):
+    return _norm(name) if prop == DIRECTOR else "cast:" + _norm(name)
+
+
+def catalog_actors(titles):
+    """Distinct cast members of catalogue titles. In-house NEXUS Studio productions are left out
+    (their 'cast' are test-card credits), and 'With X' credits become 'X'."""
+    seen = {}
+    for t in titles:
+        if _norm(t.get("director")) in IN_HOUSE:
+            continue
+        cast = t.get("cast") or []
+        if isinstance(cast, str):
+            cast = cast.split(",")
+        names = []
+        for entry in cast:
+            names += re.split(r"\s*(?:&|\band\b)\s*", str(entry))
+        for name in names:
+            name = re.sub(r"^\s*(?:with|and)\s+", "", name, flags=re.I).strip(" .;")
+            if len(_norm(name)) < 3:
+                continue
+            if t not in seen.setdefault(name, []):
+                seen[name].append(t)
+    out = [{"name": n, "catalogCount": len(ts), "catalogTitles": [t.get("title", "").strip() for t in ts],
+            "hints": [(t.get("title", "").strip(), t.get("year")) for t in ts]} for n, ts in seen.items()]
+    return sorted(out, key=lambda d: d["name"].split()[-1].lower())
+
+
+_hints = {}            # actor name -> [(catalogue title, year)] used to pin down the right person
+
+
+def set_hints(people):
+    for p in people:
+        if p.get("hints"):
+            _hints[p["name"]] = p["hints"]
 
 
 def catalog_directors(titles):
@@ -195,14 +239,20 @@ def _q(uri):
     return uri.rsplit("/", 1)[-1]
 
 
-def _person(name, https_get):
-    """The human called `name` with the most director credits (several people can share a name)."""
+def _person(name, https_get, prop=DIRECTOR):
+    """The human called `name` with the most credits of this kind (several people can share a name).
+    For actors the catalogue title is looked up first and its cast list matched, which also copes with
+    misspelt names."""
+    if prop == ACTOR:
+        q = _person_via_titles(name, https_get)
+        if q:
+            return q
     found = _api({"action": "wbsearchentities", "search": name, "language": "en", "type": "item", "limit": 10}, https_get)
     cands = [x["id"] for x in found.get("search", []) if _norm(x.get("label")) == _norm(name)]
     humans = [q for q, e in _entities(cands, https_get).items() if "Q5" in _vals(e, "P31")]
     best, most = "", 0
     for q in humans:
-        j = _api({"action": "query", "list": "search", "srsearch": f"haswbstatement:P57={q}", "srlimit": 1,
+        j = _api({"action": "query", "list": "search", "srsearch": f"haswbstatement:{prop}={q}", "srlimit": 1,
                   "srprop": "", "srinfo": "totalhits"}, https_get)
         n = j["query"]["searchinfo"]["totalhits"]
         if n > most:
@@ -210,12 +260,42 @@ def _person(name, https_get):
     return best
 
 
-def _works(name, https_get):
+def _person_via_titles(name, https_get):
+    """Find `name` in the Wikidata cast list (P161) of a catalogue title they appear in."""
+    for title, year in _hints.get(name, [])[:2]:
+        found = _api({"action": "wbsearchentities", "search": _clean(title).strip(), "language": "en", "type": "item",
+                      "limit": 7}, https_get)
+        ents = _entities([x["id"] for x in found.get("search", [])], https_get)
+        for q, e in ents.items():
+            if not any(t in KINDS for t in _vals(e, "P31")):
+                continue
+            y = _year(e, "P577") or _year(e, "P580")
+            try:
+                if year and y and abs(int(year) - y) > 1:
+                    continue
+            except ValueError:
+                pass
+            cast = _vals(e, ACTOR)
+            if not cast:
+                continue
+            people = _entities(cast, https_get)
+            best, score = "", 0.0
+            for pq, pe in people.items():
+                label = (pe.get("labels", {}).get("en") or {}).get("value", "")
+                r = difflib.SequenceMatcher(None, _norm(name), _norm(label)).ratio()
+                if r > score:
+                    best, score = pq, r
+            if score >= 0.82:
+                return best
+    return ""
+
+
+def _works(name, https_get, prop=DIRECTOR):
     """Rows shaped like the old SPARQL result: one per film/series, episodes folded into their series."""
-    person = _person(name, https_get)
+    person = _person(name, https_get, prop)
     if not person:
         return []
-    ents = _entities(_search_all(f"haswbstatement:P57={person}", https_get), https_get)
+    ents = _entities(_search_all(f"haswbstatement:{prop}={person}", https_get), https_get)
     rows, series = {}, {}
     for q, e in ents.items():
         types = _vals(e, "P31")
@@ -251,16 +331,21 @@ def _works(name, https_get):
 
 
 def _short(text, limit=260):
-    """Trim a synopsis to about two sentences / `limit` characters at a word boundary."""
+    """About two sentences: whole sentences up to `limit` characters, never cut mid-sentence
+    (a first sentence longer than `limit` is kept whole)."""
     text = re.sub(r"\s+", " ", (text or "")).strip()
     text = re.sub(r"\s*\([^()]*\)", "", text)          # drop parentheticals (pronunciations, dates, alt titles)
     if len(text) <= limit:
         return text
-    cut = text[:limit]
-    end = max(cut.rfind(". "), cut.rfind("! "), cut.rfind("? "))
-    if end > limit * 0.5:
-        return cut[:end + 1]
-    return cut[:cut.rfind(" ")].rstrip(",;:") + "…"
+    # a sentence ends at . ! ? before a capital, but not after an initial ("Richard T. Jones") or a title
+    sentences = re.split(r"(?<=[.!?])(?<!\b[A-Z]\.)(?<!\bJr\.)(?<!\bSr\.)(?<!\bDr\.)(?<!\bMr\.)(?<!\bMs\.)"
+                         r"(?<!\bSt\.)(?<!\bvs\.)(?<!\bMrs\.)\s+(?=[A-Z0-9\"'“‘])", text)
+    out = sentences[0]
+    for nxt in sentences[1:]:
+        if len(out) + 1 + len(nxt) > limit:
+            break
+        out += " " + nxt
+    return out
 
 
 def _wiki_meta(wiki_urls, https_get):
@@ -337,8 +422,132 @@ def _enrich(items, https_get):
     return items
 
 
-def _build(name, https_get):
-    rows = _works(name, https_get)
+ENRICHED = 5          # cache entries at a lower level get the missing details added in the background
+
+
+def _label_clean(text, kind):
+    """'science fiction film' -> 'Science fiction'; 'MPA rating R' / 'R (MPA)' -> 'R'."""
+    t = (text or "").strip()
+    if kind == "genre":
+        t = re.sub(r"\s+(film|films|television series|TV series|series|fiction)$", "", t, flags=re.I).strip()
+    else:
+        t = re.sub(r"^(MPAA?|MPA|BBFC)\s*(film\s*)?(rating|certificate)?\s*", "", t, flags=re.I)
+        t = re.sub(r"\s*\((MPAA?|MPA|BBFC)\)$", "", t, flags=re.I).strip()
+        t = re.sub(r"\s+(certificate|rating)$", "", t, flags=re.I).strip()   # BBFC "12A certificate" -> "12A"
+        if t.lower() in ("rejected", "refused", "not rated", "unrated", "nr", "exempt"):
+            t = ""
+    return t[:1].upper() + t[1:] if t else ""
+
+
+def _details(items, https_get):
+    """Runtime (P2047), age rating (MPA P1657, else BBFC P2629), genres (P136), director (P57) and
+    cast (P161, in credited order when Wikidata has it) for each title, plus the IMDb score from the
+    local IMDb ratings file when it is there. Missing values are simply left out."""
+    ents = {}
+    ids = [i["id"] for i in items]
+    for k in range(0, len(ids), 50):
+        j = _api({"action": "wbgetentities", "ids": "|".join(ids[k:k + 50]), "props": "claims"}, https_get)
+        ents.update(j.get("entities", {}))
+    need = set()
+    raw = {}
+    for it in items:
+        e = ents.get(it["id"], {})
+        claims = e.get("claims", {})
+        mins = 0
+        for c in claims.get("P2047", []):
+            v = (c.get("mainsnak") or {}).get("datavalue", {}).get("value") or {}
+            try:
+                amount = float(v.get("amount", 0))
+            except (TypeError, ValueError):
+                continue
+            unit = str(v.get("unit", "")).rsplit("/", 1)[-1]
+            m = amount if unit == "Q7727" else amount / 60 if unit == "Q11574" else amount * 60 if unit == "Q25235" else 0
+            if m > mins:
+                mins = m
+        cast = []
+        for c in claims.get("P161", []):
+            v = ((c.get("mainsnak") or {}).get("datavalue") or {}).get("value") or {}
+            order = [q.get("datavalue", {}).get("value") for q in (c.get("qualifiers") or {}).get("P1545", [])]
+            try:
+                n = int(order[0]) if order and order[0] else 9999
+            except ValueError:
+                n = 9999
+            if v.get("id"):
+                cast.append((n, len(cast), v["id"]))
+        cast = [q for _, _, q in sorted(cast)][:4]
+        rating = (_vals(e, "P1657") or _vals(e, "P2629"))[:1]
+        r = {"runtime": int(round(mins)), "rating": rating, "genres": _vals(e, "P136")[:4],
+             "directors": _vals(e, "P57")[:2], "cast": cast}
+        raw[it["id"]] = r
+        need.update(rating + r["genres"] + r["directors"] + cast)
+    labels = {}
+    need = [q for q in need if isinstance(q, str) and q.startswith("Q")]
+    for k in range(0, len(need), 50):
+        j = _api({"action": "wbgetentities", "ids": "|".join(need[k:k + 50]), "props": "labels", "languages": "en"}, https_get)
+        for q, ent in j.get("entities", {}).items():
+            labels[q] = ((ent.get("labels") or {}).get("en") or {}).get("value", "")
+    scores = {}
+    try:
+        import imdb_ratings                       # local import: imdb_ratings imports this module
+        if os.path.exists(imdb_ratings.FILE):
+            scores = imdb_ratings.ratings_for([i["imdb"] for i in items if i.get("imdb")])
+    except Exception:  # noqa: BLE001  (no score is fine)
+        scores = {}
+    for it in items:
+        r = raw.get(it["id"], {})
+        it["runtime"] = r.get("runtime", 0)
+        it["rating"] = next((_label_clean(labels.get(q), "rating") for q in r.get("rating", []) if labels.get(q)), "")
+        genres = []
+        for q in r.get("genres", []):
+            g = _label_clean(labels.get(q), "genre")
+            if g and g not in genres:
+                genres.append(g)
+        it["genres"] = genres[:3]
+        it["directors"] = [labels[q] for q in r.get("directors", []) if labels.get(q)]
+        it["cast"] = [labels[q] for q in r.get("cast", []) if labels.get(q)]
+        sc = scores.get(it.get("imdb", ""))
+        it["imdbRating"] = f"{sc[0]:.1f}" if sc else ""
+    return items
+
+
+def _tmdb_ratings(items, https_get):
+    """Age ratings from TMDB for titles Wikidata has none for (only when a TMDB key is set up; see
+    tmdb.py). Each title is asked once. Returns True when the pass ran, False without a usable key."""
+    import tmdb
+    if not tmdb.key():
+        return False
+    todo = [i for i in items if not i.get("rating") and not i.get("tmdbChecked")]
+    ents = {}
+    ids = [i["id"] for i in todo]
+    for k in range(0, len(ids), 50):
+        j = _api({"action": "wbgetentities", "ids": "|".join(ids[k:k + 50]), "props": "claims"}, https_get)
+        ents.update(j.get("entities", {}))
+    for it in todo:
+        e = ents.get(it["id"], {})
+        movie, tv = _vals(e, "P4947"), _vals(e, "P4983")
+        try:
+            if movie and str(movie[0]).isdigit():
+                it["rating"] = _label_clean(tmdb.rating("movie", movie[0], https_get), "rating")
+            elif tv and str(tv[0]).isdigit():
+                it["rating"] = _label_clean(tmdb.rating("tv", tv[0], https_get), "rating")
+        except tmdb.KeyRejected:
+            return False
+        except Exception:  # noqa: BLE001  (one title failing leaves it unrated; it is asked again next pass)
+            continue
+        if it.get("rating"):
+            it["ratingSource"] = "tmdb"
+        it["tmdbChecked"] = True
+    return True
+
+
+def _tmdb_behind(c):
+    """A cached person whose titles haven't been through TMDB yet (and a key is set up)."""
+    import tmdb
+    return bool(c) and not c.get("tmdb") and bool(tmdb.key())
+
+
+def _build(name, https_get, prop=DIRECTOR):
+    rows = _works(name, https_get, prop)
     # Several people can share a name: keep the one with the most credits.
     tally = {}
     for r in rows:
@@ -365,13 +574,26 @@ def _build(name, https_get):
         items.append({"id": qid, "title": title, "year": int(year), "kind": kind, "episodes": eps,
                       "imdb": r.get("imdbId", ""), "wiki": r.get("wiki", ""), "services": services})
     _enrich(items, https_get)
-    items.sort(key=lambda i: (i["year"] or 9999, i["title"]))
-    return {"name": name, "wikidata": person, "items": items, "fetched": time.time(), "enriched": 2}
+    _details(items, https_get)
+    tmdb_done = _tmdb_ratings(items, https_get)
+    _newest_first(items)
+    label = ""
+    try:
+        label = (_entities([person], https_get).get(person, {}).get("labels", {}).get("en") or {}).get("value", "")
+    except Exception:  # noqa: BLE001
+        pass
+    return {"name": name, "label": label or name, "role": prop, "wikidata": person, "items": items,
+            "fetched": time.time(), "enriched": ENRICHED, "tmdb": tmdb_done}
 
 
-def filmography(name, https_get, refresh=False):
+def _newest_first(items):
+    """Latest year first (titles without a year last), then by title."""
+    items.sort(key=lambda i: (-(i.get("year") or -9999), i.get("title") or ""))
+
+
+def filmography(name, https_get, refresh=False, prop=DIRECTOR):
     """Cached filmography for `name` (rebuilt weekly). Concurrent callers share one fetch."""
-    key = _norm(name)
+    key = _key(name, prop)
     with _lock:
         c = _load().get(key)
         if c and not refresh and time.time() - c.get("fetched", 0) < TTL:
@@ -385,7 +607,7 @@ def filmography(name, https_get, refresh=False):
         with _lock:
             return _load().get(key) or {"name": name, "items": [], "error": "still loading"}
     try:
-        data = _build(name, https_get)
+        data = _build(name, https_get, prop)
         with _lock:
             _load()[key] = data
             _save()
@@ -431,16 +653,19 @@ def public(data, titles, base):
         items.append({
             "id": it["id"], "title": _clean(it["title"]), "year": it["year"], "kind": it["kind"],
             "episodes": it.get("episodes", 0), "synopsis": it.get("synopsis", ""),
+            "runtime": it.get("runtime", 0), "rating": _label_clean(it.get("rating", ""), "rating"), "imdb": it.get("imdbRating", ""),
+            "genres": it.get("genres", []), "director": ", ".join(it.get("directors", [])), "cast": it.get("cast", []),
             "poster": f"{base}/dir/poster/{it['id']}.img" if it.get("posterSrc") else "",
             "services": it["services"],
             "nexusId": m["id"] if m else "", "nexusType": m.get("type", "movie") if m else "",
         })
     years = [i["year"] for i in items if i["year"]]
-    return {"name": data.get("name", ""), "wikidata": data.get("wikidata", ""), "error": data.get("error"),
+    return {"name": data.get("name", ""), "label": data.get("label") or data.get("name", ""),
+            "wikidata": data.get("wikidata", ""), "error": data.get("error"),
             "loading": bool(data.get("loading")), "note": data.get("note", ""),
             "count": len(items), "inNexus": sum(1 for i in items if i["nexusId"]),
             "span": f"{min(years)}–{max(years)}" if years else "",
-            "source": "Wikidata + Wikipedia · streaming listings are demo data", "items": items}
+            "source": "Wikidata + Wikipedia · streaming ids from Wikidata (not region-checked)", "items": items}
 
 
 def poster(qid, https_get):
@@ -472,21 +697,28 @@ _wanted = []           # directors the background worker still has to fetch
 _worker = [None]
 
 
-def _upgrade(name, https_get):
+def _upgrade(name, https_get, prop=DIRECTOR):
     """Older cache entries: add synopses and retry missing artwork without rebuilding the filmography."""
-    key = _norm(name)
+    key = _key(name, prop)
     with _lock:
         c = _load().get(key)
         items = json.loads(json.dumps(c["items"])) if c else []
     for it in items:
         if not it.get("posterSrc"):
             it.pop("posterSrc", None)
-    _enrich(items, https_get)
+    if c and c.get("enriched", 0) < 2:
+        _enrich(items, https_get)
+    elif c and c.get("enriched", 0) < 5:                     # synopses are re-cut on whole sentences
+        _enrich(items, https_get)
+    if not c or c.get("enriched", 0) < 3:
+        _details(items, https_get)
+    tmdb_done = _tmdb_ratings(items, https_get)
     with _lock:
         c = _load().get(key)
         if c:
             c["items"] = items
-            c["enriched"] = 2
+            c["enriched"] = ENRICHED
+            c["tmdb"] = tmdb_done
             _save()
     return c
 
@@ -494,19 +726,21 @@ def _upgrade(name, https_get):
 def _work(https_get):
     while True:
         with _lock:
-            todo = [n for n in _wanted if not _fresh(_load().get(_norm(n)))]
-            stale = [n for n in _wanted if _fresh(_load().get(_norm(n))) and _load()[_norm(n)].get("enriched") != 2]
+            todo = [w for w in _wanted if not _fresh(_load().get(_key(*w)))]
+            stale = [w for w in _wanted if _fresh(_load().get(_key(*w))) and
+                     (_load()[_key(*w)].get("enriched", 0) < ENRICHED or _tmdb_behind(_load()[_key(*w)]))]
         if stale and not cooldown_left():
             try:
-                _upgrade(stale[0], https_get)
+                _upgrade(stale[0][0], https_get, stale[0][1])
                 _ensure_covers(https_get)
             except RateLimited:
                 pass
             except Exception:  # noqa: BLE001  (don't loop on a broken entry; the weekly rebuild retries)
                 with _lock:
-                    c = _load().get(_norm(stale[0]))
+                    c = _load().get(_key(*stale[0]))
                     if c:
-                        c["enriched"] = 2
+                        c["enriched"] = ENRICHED
+                        c["tmdb"] = True
             time.sleep(2)
             continue
         if not todo and not stale:
@@ -514,7 +748,7 @@ def _work(https_get):
         if cooldown_left():
             time.sleep(min(cooldown_left(), 30) + 1)
             continue
-        r = filmography(todo[0], https_get)
+        r = filmography(todo[0][0], https_get, prop=todo[0][1])
         if r.get("error"):                    # not a rate limit: give up until the TV asks again
             with _lock:
                 if todo[0] in _wanted:
@@ -580,25 +814,29 @@ def _ensure_worker(https_get):
         _worker[0].start()
 
 
-def warm(names, https_get):
-    """Background: fill the cache for every catalogue director, one at a time (rate-limit friendly)."""
+def warm(names, https_get, prop=DIRECTOR):
+    """Background: fill the cache for every catalogue director / actor, one at a time (rate-limit friendly)."""
     with _lock:
-        _wanted.extend(n for n in names if n not in _wanted)
+        _wanted.extend((n, prop) for n in names if (n, prop) not in _wanted)
     _ensure_covers(https_get)
     _ensure_worker(https_get)
 
 
-def get(name, https_get):
+def get(name, https_get, prop=DIRECTOR):
     """For the TV: the cached filmography, or {loading: True} while the worker fetches it."""
+    w = (name, prop)
     with _lock:
-        c = _load().get(_norm(name))
-        if not _fresh(c):
-            if name in _wanted:
-                _wanted.remove(name)
-            _wanted.insert(0, name)          # the director on screen goes first
-    if not _fresh(c):
+        c = _load().get(_key(name, prop))
+        behind = not _fresh(c) or c.get("enriched", 0) < ENRICHED or _tmdb_behind(c)
+        if behind:
+            if w in _wanted:
+                _wanted.remove(w)
+            _wanted.insert(0, w)             # the person on screen goes first
+    if behind:
         _ensure_worker(https_get)
     if c:
+        with _lock:
+            _newest_first(c.get("items") or [])    # entries cached before newest-first was the order
         return c                             # possibly stale while it refreshes
     wait = cooldown_left()
     note = f"Wikidata asked us to slow down; retrying in about {wait // 60 + 1} min." if wait else ""

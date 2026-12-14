@@ -1,24 +1,17 @@
 {
+  "duration" : 10,
+  "frames" : 80,
+  "frameWidth" : 480,
+  "frameHeight" : 270,
+  "perSheet" : 16,
+  "cols" : 4,
+  "rows" : 4,
   "sheets" : [
     "sheet-00.jpg",
     "sheet-01.jpg",
     "sheet-02.jpg",
     "sheet-03.jpg",
-    "sheet-04.jpg",
-    "sheet-05.jpg",
-    "sheet-06.jpg",
-    "sheet-07.jpg",
-    "sheet-08.jpg",
-    "sheet-09.jpg",
-    "sheet-10.jpg",
-    "sheet-11.jpg"
+    "sheet-04.jpg"
   ],
-  "fps" : 10,
-  "perSheet" : 9,
-  "cols" : 3,
-  "frameWidth" : 640,
-  "rows" : 3,
-  "frames" : 100,
-  "duration" : 10,
-  "frameHeight" : 360
+  "fps" : 8
 }

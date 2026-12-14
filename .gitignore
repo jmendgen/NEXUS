@@ -4,14 +4,27 @@
 Sample Videos/
 *.dmg
 cdn/media/videos/
+# Adaptive HLS ladders are made from those videos
+cdn/media/hls/
 # Subtitles ripped from commercial releases
 cdn/media/subtitles/
+# ARD channel logos (ARD's trademarks; Nexus TV's ARD Live section is personal use only)
+cdn/media/images/ard/
+# Screensaver photos (openly licensed, from Wikimedia Commons; rebuild with tools/fetch_screensaver.py,
+# credits and licences are in cdn/data/screensaver.json)
+cdn/media/images/screensaver/
 # Third-party commercials (and their scrub sprites); the generated nexus-ad-* spots are kept
 cdn/media/ads/*
 !cdn/media/ads/nexus-ad-*.mp4
 !cdn/media/ads/sprites/
 cdn/media/ads/sprites/*
 !cdn/media/ads/sprites/nexus-ad-*/
+
+# Premium titles: the downloaded sources, the encrypted HLS ladders (large), and the AES keys,
+# signing secret, purchase PIN hash and purchases (cdn/premium.py)
+cdn/premium_src/
+cdn/media/premium/
+cdn/data/premium_state.json
 
 # --- Build outputs ---------------------------------------------------------------------
 dist/
@@ -22,9 +35,16 @@ tools/build/
 # trick/ holds frames captured from the episodes. Caches, covers and seed.json are versioned.
 cdn/data/db.json
 cdn/data/viewers.json
+cdn/data/trailers_cache.json
 cdn/data/trick/
 
 # --- Python / macOS --------------------------------------------------------------------
 __pycache__/
 *.pyc
 .DS_Store
+cdn/data/imdb/
+cdn/data/trailer_thumbs/
+
+# --- Backed-up demo builds (binary sideload packages) ---------------------------------
+Working Demo Versions/
+cdn/data/testlogs/

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Racing Years screensaver: openly licensed 1970s / 1980s racing photos (Wikimedia Commons, via the CDN's /api/screensaver).
+     A new photo every 7 s, cross-fading, with its caption and photographer credit. Any key closes it (closed fires).
+     Used inside NEXUS after an idle spell (MainScene) and as the Roku system screensaver (source/screensaver.brs). -->
+<component name="ScreensaverView" extends="Group">
+  <interface>
+    <field id="photoSet" type="string" value="1970s"/>
+    <field id="closeOnKey" type="boolean" value="true"/>
+    <field id="closed" type="boolean" alwaysNotify="true"/>
+    <function name="start"/>
+    <function name="stopShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="ScreensaverView.brs"/>
+  <children>
+    <Rectangle width="1280" height="720" color="0x000000FF"/>
+    <Rectangle id="dummy" width="1" height="1" visible="false"/>
+    <Poster id="pA" width="1280" height="720" opacity="0"/>
+    <Poster id="pB" width="1280" height="720" opacity="0"/>
+    <Poster id="shade" translation="[0,420]" width="1280" height="300" uri="pkg:/images/ss-shade.png"/>
+    <!-- clock: bold white, with a soft dark copy 1-2 px behind so it reads over bright photos -->
+    <Label id="clockSh" translation="[1017,42]" width="200" horizAlign="right" color="0x0000008C"/>
+    <Label id="clock" translation="[1016,40]" width="200" horizAlign="right" color="0xFFFFFFFF"/>
+    <Group id="cap" translation="[72,0]">
+      <Label id="capYr" translation="[0,566]" width="900" color="0xC8A45CFF"/>
+      <Label id="capTx" translation="[0,592]" width="880" wrap="true" maxLines="2" color="0xF2ECE0FF"/>
+      <Label id="capCr" translation="[0,670]" width="880" color="0xB8AE9CFF"/>
+    </Group>
+    <Label id="brand" translation="[1016,612]" width="200" horizAlign="right" color="0xE8DFCFDD" text="NEXUS"/>
+    <Label id="brand2" translation="[1016,644]" width="200" horizAlign="right" color="0xE8DFCFAA" text="RACING YEARS"/>
+    <Label id="msg" translation="[0,340]" width="1280" horizAlign="center" color="0xA39883FF"/>
+    <Timer id="next" duration="7" repeat="true"/>
+    <Timer id="clockTimer" duration="20" repeat="true"/>
+    <Animation id="fade" duration="1.5" easeFunction="linear">
+      <FloatFieldInterpolator id="fadeIn" key="[0.0, 1.0]" keyValue="[0.0, 1.0]"/>
+      <FloatFieldInterpolator id="fadeOut" key="[0.0, 1.0]" keyValue="[1.0, 0.0]"/>
+    </Animation>
+    <Animation id="capOut" duration="0.6" easeFunction="linear">
+      <FloatFieldInterpolator key="[0.0, 1.0]" keyValue="[1.0, 0.0]" fieldToInterp="cap.opacity"/>
+    </Animation>
+    <Animation id="capIn" duration="0.8" easeFunction="linear">
+      <FloatFieldInterpolator key="[0.0, 1.0]" keyValue="[0.0, 1.0]" fieldToInterp="cap.opacity"/>
+    </Animation>
+  </children>
+</component>

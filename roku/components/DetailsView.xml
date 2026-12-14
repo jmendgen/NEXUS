@@ -11,13 +11,13 @@
   <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
   <script type="text/brightscript" uri="DetailsView.brs"/>
   <children>
-    <Rectangle width="1280" height="720" color="0x1E1B17FF"/>
-    <Poster id="backdrop" translation="[380,0]" width="900" height="506" loadDisplayMode="scaleToZoom" opacity="0.85"/>
-    <Poster translation="[380,0]" width="640" height="506" uri="pkg:/images/det-fade-left.png" loadDisplayMode="scaleToFill"/>
-    <Poster translation="[380,300]" width="900" height="210" uri="pkg:/images/det-fade-bottom.png" loadDisplayMode="scaleToFill"/>
-    <Rectangle translation="[0,506]" width="1280" height="214" color="0x1E1B17FF"/>
+    <Rectangle id="roomBg" width="1280" height="720" color="0x1E1B17FF"/>
+    <Poster id="backdrop" translation="[380,0]" width="900" height="506" loadWidth="1350" loadHeight="759" loadDisplayMode="scaleToZoom" opacity="0.85"/>
+    <Poster id="fadeL" translation="[380,0]" width="640" height="506" uri="pkg:/images/det-fade-left.png" loadDisplayMode="scaleToFill"/>
+    <Poster id="fadeB" translation="[380,300]" width="900" height="210" uri="pkg:/images/det-fade-bottom.png" loadDisplayMode="scaleToFill"/>
+    <Rectangle id="roomLow" translation="[0,506]" width="1280" height="214" color="0x1E1B17FF"/>
 
-    <Poster id="poster" translation="[80,110]" width="200" height="300" loadDisplayMode="scaleToZoom"/>
+    <Poster id="poster" translation="[80,110]" width="200" height="300" loadWidth="300" loadHeight="450" loadDisplayMode="scaleToZoom"/>
     <Rectangle translation="[80,424]" width="60" height="6" color="0xB4553CFF"/>
     <Rectangle translation="[146,424]" width="30" height="6" color="0xC8A45CFF"/>
     <Rectangle translation="[182,424]" width="16" height="6" color="0x46637FFF"/>
@@ -28,18 +28,34 @@
     <Label id="meta" translation="[320,176]" width="880" color="0xC8A45CFF"/>
     <Label id="genres" translation="[320,204]" width="880" color="0xA39883FF"/>
     <Label id="desc" translation="[320,240]" width="560" wrap="true" maxLines="5" lineSpacing="3" color="0xD5CBB9FF"/>
+    <Label id="res" translation="[320,360]" width="560" color="0xC8A45CFF"/>   <!-- picture quality, between synopsis and credits -->
     <Label id="credits" translation="[320,388]" width="560" wrap="true" maxLines="3" color="0xA39883FF"/>
     <Group id="buttons" translation="[320,470]"/>
     <Group id="buttons2" translation="[320,538]"/>
-    <Label id="hint" translation="[80,672]" width="1120" color="0x6F6657FF"/>
+    <Label id="endsAt" translation="[320,598]" width="600" color="0xC8A45CFF"/>
+    <Timer id="endsTimer" duration="30" repeat="true"/>
+    <Label id="hint" translation="[320,672]" width="590" color="0x6F6657FF"/>   <!-- left edge with the buttons; stops before the episode panel -->
 
-    <Group id="epPanel" translation="[920,100]" visible="false">
-      <Rectangle translation="[0,0]" width="320" height="520" color="0x2A2620E6"/>
+    <Group id="epPanel" translation="[920,240]" visible="false">     <!-- below title / meta / genres; bottom level with the hint line -->
+      <Rectangle translation="[0,0]" width="320" height="450" color="0x2A2620E6"/>
       <Label id="epHead" translation="[20,16]" width="280" color="0xA39883FF" text="EPISODES"/>
-      <LabelList id="eps" translation="[0,52]" itemSize="[320,54]" numRows="8"
+      <LabelList id="eps" translation="[0,52]" itemSize="[320,54]" numRows="7"
         color="0xE8DFCFFF" focusedColor="0x1E1B17FF" vertFocusAnimationStyle="floatingFocus"
         focusBitmapUri="pkg:/images/solid.png" focusBitmapBlendColor="0xC8A45CFF"
         focusFootprintBitmapUri="pkg:/images/solid.png" focusFootprintBlendColor="0x433C33FF"/>
+    </Group>
+
+    <!-- Premium purchase: PIN pad. UP/DOWN change the digit, LEFT/RIGHT move, OK buys, BACK cancels -->
+    <Group id="pad" visible="false">
+      <Rectangle width="1280" height="720" color="0x1E1B17E6"/>
+      <Poster translation="[360,150]" width="560" height="400" uri="pkg:/images/round-set-pad.png" blendColor="0x2A2620FF"/>
+      <Label id="padHead" translation="[360,180]" width="560" horizAlign="center" color="0xC8A45CFF"/>
+      <Label id="padTitle" translation="[360,208]" width="560" horizAlign="center" color="0xE8DFCFFF" text="Enter your purchase PIN"/>
+      <Group id="digits" translation="[440,256]"/>
+      <Label id="padError" translation="[360,372]" width="560" horizAlign="center" color="0xB4553CFF"/>
+      <Label id="padNote" translation="[400,406]" width="480" horizAlign="center" wrap="true" maxLines="2" color="0xA39883FF"
+        text="Protected with AES-128 encryption. Plays on this TV once bought. Simulated purchase: no money is charged."/>
+      <Label id="padHint" translation="[360,500]" width="560" horizAlign="center" color="0x6F6657FF" text="UP / DOWN  DIGIT   ·   LEFT / RIGHT  MOVE   ·   OK  BUY   ·   BACK  CANCEL"/>
     </Group>
   </children>
 </component>

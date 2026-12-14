@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Filmography tile (Discover > Director): cover, NEXUS badge, streaming-service colour dots, year + title -->
+<!-- Filmography tile (Discover > Director / Actor), the same size as Home's titles: cover, NEXUS badge,
+     year chip, streaming-service colour dots, title -->
 <component name="FilmItem" extends="Group">
   <interface>
     <field id="itemContent" type="node" onChange="onContent"/>
@@ -11,15 +12,29 @@
   <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
   <script type="text/brightscript" uri="FilmItem.brs"/>
   <children>
-    <Rectangle id="frame" translation="[-4,-4]" width="108" height="158" color="0xC8A45CFF" opacity="0"/>
-    <Rectangle id="ph" width="100" height="150" color="0x353029FF"/>
-    <Rectangle id="phBar" width="100" height="4" color="0x46637FFF"/>
-    <Label id="phText" translation="[8,14]" width="84" height="122" wrap="true" maxLines="5" color="0xA39883FF"/>
-    <Poster id="poster" width="100" height="150" loadDisplayMode="scaleToZoom"/>
-    <Rectangle id="badge" translation="[0,0]" width="52" height="18" color="0xC8A45CFF" visible="false"/>
-    <Label id="badgeText" translation="[0,0]" width="52" height="18" horizAlign="center" vertAlign="center" color="0x1E1B17FF" text="NEXUS" visible="false"/>
-    <Group id="dots" translation="[6,138]"/>
-    <Label id="year" translation="[0,156]" width="100" color="0x6F6657FF"/>
-    <Label id="title" translation="[0,172]" width="100" color="0xA39883FF"/>
+    <Rectangle id="ph" width="140" height="210" color="0x353029FF"/>
+    <Rectangle id="phBar" width="140" height="4" color="0x46637FFF"/>
+    <Label id="phText" translation="[10,16]" width="120" height="170" wrap="true" maxLines="6" color="0xA39883FF"/>
+    <Poster id="poster" width="140" height="210" loadWidth="210" loadHeight="315" loadDisplayMode="scaleToZoom"/>
+    <!-- rounded pills: NEXUS badge (top left) and year (bottom right) -->
+    <Group id="badge" translation="[6,6]" visible="false">
+      <Poster width="9" height="18" uri="pkg:/images/pill-l-18.png" blendColor="0xC8A45CFF"/>
+      <Rectangle translation="[9,0]" width="38" height="18" color="0xC8A45CFF"/>
+      <Poster translation="[47,0]" width="9" height="18" uri="pkg:/images/pill-r-18.png" blendColor="0xC8A45CFF"/>
+    </Group>
+    <Label id="badgeText" translation="[6,6]" width="56" height="18" horizAlign="center" vertAlign="center" color="0x1E1B17FF" text="NEXUS" visible="false"/>
+    <Group id="yearBg" translation="[90,186]">
+      <Poster width="9" height="18" uri="pkg:/images/pill-l-18.png" blendColor="0x1E1B17D9"/>
+      <Rectangle id="yearMid" translation="[9,0]" width="26" height="18" color="0x1E1B17D9"/>
+      <Poster id="yearEnd" translation="[35,0]" width="9" height="18" uri="pkg:/images/pill-r-18.png" blendColor="0x1E1B17D9"/>
+    </Group>
+    <Label id="year" translation="[90,186]" width="44" height="18" horizAlign="center" vertAlign="center" color="0xE8DFCFFF"/>
+    <Group id="dots" translation="[7,190]"/>
+    <!-- rounded corners over the cover, then the rounded focus frame (inside the tile so the grid never clips it) -->
+    <Poster width="140" height="210" uri="pkg:/images/round-poster-mask.png"/>
+    <Poster id="frame" width="140" height="210" uri="pkg:/images/round-poster-frame.png" opacity="0"/>
+    <Label id="title" translation="[0,214]" width="140" height="20" color="0xA39883FF"/>
+    <!-- the focused tile shows its whole title, scrolling when it is longer than the tile -->
+    <ScrollingLabel id="titleFull" translation="[0,214]" maxWidth="140" height="20" color="0xE8DFCFFF" visible="false"/>
   </children>
 </component>

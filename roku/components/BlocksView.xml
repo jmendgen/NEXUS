@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stack Up: an original falling-blocks game in the Kids Games menu (GamesView).
+     Left / Right move, OK or Up turn, Down drops faster, Fwd drops straight down, Play pauses.
+     The well is 10 x 20 cells of 30 px; cells are built in BlocksView.brs. -->
+<component name="BlocksView" extends="Group">
+  <interface>
+    <field id="selected" type="assocarray"/>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="BlocksView.brs"/>
+  <children>
+    <Rectangle width="1024" height="720" color="0x172330FF"/>
+    <Rectangle translation="[60,58]" width="36" height="4" color="0xF2C14EFF"/>
+    <Label id="head" translation="[60,70]" width="280" text="Stack Up" color="0xE8DFCFFF"/>
+    <Label id="sub" translation="[60,116]" width="280" text="FALLING BLOCKS" color="0x7F9AB5FF"/>
+
+    <!-- scores -->
+    <Group translation="[60,180]">
+      <Label id="scoreHead" width="240" text="SCORE" color="0x7F9AB5FF"/>
+      <Label id="score" translation="[0,20]" width="240" text="0" color="0xE8DFCFFF"/>
+      <Label id="linesHead" translation="[0,80]" width="240" text="LINES" color="0x7F9AB5FF"/>
+      <Label id="lines" translation="[0,100]" width="240" text="0" color="0xE8DFCFFF"/>
+      <Label id="levelHead" translation="[0,160]" width="240" text="LEVEL" color="0x7F9AB5FF"/>
+      <Label id="level" translation="[0,180]" width="240" text="1" color="0xE8DFCFFF"/>
+      <Label id="bestHead" translation="[0,240]" width="240" text="BEST" color="0x7F9AB5FF"/>
+      <Label id="best" translation="[0,260]" width="240" text="0" color="0xF2C14EFF"/>
+    </Group>
+
+    <!-- the well -->
+    <Poster translation="[350,48]" width="324" height="624" uri="pkg:/images/round-tile.png" blendColor="0x0F1822FF"/>
+    <Group id="well" translation="[362,60]"/>
+
+    <!-- next piece -->
+    <Label id="nextHead" translation="[720,70]" width="200" text="NEXT" color="0x7F9AB5FF"/>
+    <Poster translation="[720,96]" width="132" height="108" uri="pkg:/images/round-tile.png" blendColor="0x1F2B3AFF"/>
+    <Group id="next" translation="[726,102]"/>
+
+    <!-- how to play -->
+    <Group translation="[720,470]">
+      <Label id="help" width="260" height="200" wrap="true" lineSpacing="6" color="0x7F9AB5FF"
+        text="LEFT / RIGHT  move&#10;OK or UP  turn&#10;DOWN  faster&#10;FWD  drop&#10;PLAY  pause&#10;*  sound on / off&#10;BACK  all games"/>
+    </Group>
+
+    <!-- messages over the well -->
+    <Group id="msg" translation="[362,270]">
+      <Poster width="300" height="160" uri="pkg:/images/round-tile.png" blendColor="0x1F2B3AF2"/>
+      <Label id="msgTitle" translation="[0,30]" width="300" horizAlign="center" color="0xE8DFCFFF"/>
+      <Label id="msgText" translation="[20,84]" width="260" height="60" wrap="true" horizAlign="center" color="0x9DB2C8FF"/>
+    </Group>
+
+    <Timer id="fall" duration="0.8" repeat="true"/>
+    <Timer id="flash" duration="0.28" repeat="false"/>
+    <Timer id="rep" duration="0.06" repeat="true"/>
+  </children>
+</component>

@@ -138,9 +138,11 @@ def mp4_tracks(d):
         b = _find(d, *stbl, ["stsz"])
         fixed, count = struct.unpack(">II", d[b[0] + 4:b[0] + 12])
         sizes = [fixed] * count if fixed else list(struct.unpack(f">{count}I", d[b[0] + 12:b[0] + 12 + 4 * count]))
-        offsets, si = [], 0
+        offsets, si, ri = [], 0, 0
         for ci, (off,) in enumerate(stco, 1):
-            per = next(r[1] for r in reversed(stsc) if r[0] <= ci)
+            while ri + 1 < len(stsc) and stsc[ri + 1][0] <= ci:     # stsc runs are sorted by first chunk: one pass
+                ri += 1
+            per = stsc[ri][1]
             for _ in range(per):
                 if si >= count:
                     break

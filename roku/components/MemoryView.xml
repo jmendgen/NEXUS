@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Memory Match (Kids Games): 16 cards, 8 pairs. Arrows choose a card, OK turns it over; no timer.
+     Cards are built in MemoryView.brs; the fewest moves is kept per profile. -->
+<component name="MemoryView" extends="Group">
+  <interface>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="MemoryView.brs"/>
+  <children>
+    <Rectangle width="1024" height="720" color="0x172330FF"/>
+    <Rectangle translation="[60,58]" width="36" height="4" color="0xEC6EA0FF"/>
+    <Label id="head" translation="[60,70]" width="280" text="Memory Match" color="0xE8DFCFFF"/>
+    <Label id="sub" translation="[60,116]" width="280" text="FIND THE PAIRS" color="0x7F9AB5FF"/>
+    <Group translation="[60,180]">
+      <Label id="movesHead" width="240" text="MOVES" color="0x7F9AB5FF"/>
+      <Label id="moves" translation="[0,20]" width="240" text="0" color="0xE8DFCFFF"/>
+      <Label id="pairsHead" translation="[0,80]" width="240" text="PAIRS" color="0x7F9AB5FF"/>
+      <Label id="pairs" translation="[0,100]" width="240" text="0 / 8" color="0xE8DFCFFF"/>
+      <Label id="bestHead" translation="[0,160]" width="240" text="BEST (FEWEST MOVES)" color="0x7F9AB5FF"/>
+      <Label id="best" translation="[0,180]" width="240" text="-" color="0xF2C14EFF"/>
+    </Group>
+    <Label id="help" translation="[60,560]" width="260" height="120" wrap="true" lineSpacing="6" color="0x7F9AB5FF"
+      text="ARROWS  choose a card&#10;OK  turn it over&#10;*  sound on / off&#10;BACK  all games"/>
+    <Poster id="ring" width="132" height="132" uri="pkg:/images/game-card.png" blendColor="0xF2C14EFF"/>
+    <Group id="cards" translation="[360,96]"/>
+    <Group id="msg" translation="[420,260]" visible="false">
+      <Poster width="400" height="180" uri="pkg:/images/game-card.png" blendColor="0x1F2B3AF5"/>
+      <Label id="msgTitle" translation="[0,36]" width="400" horizAlign="center" color="0xE8DFCFFF"/>
+      <Label id="msgText" translation="[30,92]" width="340" height="60" wrap="true" horizAlign="center" color="0x9DB2C8FF"/>
+    </Group>
+    <Timer id="back" duration="0.9" repeat="false"/>
+  </children>
+</component>

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Kids Games: pick a game (LEFT / RIGHT, OK); BACK in a game returns here. The games sit on top, hidden
+     until opened, and keep their state (a paused game carries on where it was). -->
+<component name="GamesView" extends="Group">
+  <interface>
+    <field id="selected" type="assocarray"/>
+    <function name="focusIn"/>
+    <function name="onShow"/>
+  </interface>
+  <script type="text/brightscript" uri="pkg:/components/Utils.brs"/>
+  <script type="text/brightscript" uri="GamesView.brs"/>
+  <children>
+    <Group id="hub">
+      <Rectangle width="1024" height="720" color="0x172330FF"/>
+      <Rectangle translation="[60,58]" width="36" height="4" color="0xF2C14EFF"/>
+      <Label id="head" translation="[60,70]" width="600" text="Games" color="0xE8DFCFFF"/>
+      <Label id="sub" translation="[60,116]" width="600" text="PICK A GAME" color="0x7F9AB5FF"/>
+      <!-- sound on/off for every game: the * (options) key, here or in a game -->
+      <Poster id="soundPill" translation="[700,76]" width="264" height="40" uri="pkg:/images/game-card.png" blendColor="0x1F2B3AFF"/>
+      <Label id="sound" translation="[700,76]" width="264" height="40" horizAlign="center" vertAlign="center" color="0xE8DFCFFF"/>
+      <Poster id="ring" width="268" height="338" uri="pkg:/images/game-hub-ring.png" blendColor="0xF2C14EFF"/>
+      <Group id="cards" translation="[60,170]"/>
+      <Label id="hint" translation="[60,640]" width="900" text="LEFT / RIGHT  choose    ·    OK  play    ·    *  sound on / off    ·    BACK  in a game: all games" color="0x7F9AB5FF"/>
+    </Group>
+    <BlocksView id="stack" visible="false"/>
+    <MemoryView id="memory" visible="false"/>
+    <HopView id="hop" visible="false"/>
+  </children>
+</component>
